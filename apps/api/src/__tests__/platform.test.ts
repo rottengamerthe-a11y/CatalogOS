@@ -1,13 +1,26 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
+import ExcelJS from 'exceljs';
 import { ATTRIBUTE_BY_KEY } from '@catalogos/shared';
 import { buildApp } from '../app.js';
 import { getDb } from '../db/index.js';
 import { parseValue } from '../services/extract/value.js';
 import { extractFromSheet, parseCsv } from '../services/extract/spreadsheet.js';
 import { persistExtraction } from '../services/ingestion.js';
+import { getStorage } from '../storage/index.js';
 
 let app: FastifyInstance;
+
+const FULL_MAPPING = [
+  { column: 'SKU', source: 'field', attributeKey: 'sku' },
+  { column: 'Product name', source: 'field', attributeKey: 'name' },
+  { column: 'Description', source: 'field', attributeKey: 'description' },
+  { column: 'Brand', source: 'field', attributeKey: 'brand' },
+  { column: 'Category', source: 'field', attributeKey: 'category' },
+  { column: 'ETIM class', source: 'classification', attributeKey: 'etim_class' },
+  { column: 'Specifications', source: 'attributes' },
+  { column: 'Status', source: 'field', attributeKey: 'status' },
+];
 
 interface Session {
   token: string;
@@ -49,6 +62,152 @@ async function createFile(session: Session, projectId: string, fileName: string)
 
 function sheetFromCsv(csv: string) {
   return { name: 'Products', rows: parseCsv(csv), sourceType: 'spreadsheet' as const };
+}
+
+async function createProduct(
+  session: Session,
+  projectId: string,
+  sku: string,
+  overrides: {
+    name?: string;
+    status?: string;
+    description?: string | null;
+    brand?: string | null;
+    category?: string | null;
+  } = {},
+): Promise<string> {
+  const db = await getDb();
+  const row = await db.one<{ id: string }>(
+    `insert into products (organization_id, project_id, sku, name, status, description, brand, category)
+     values ($1, $2, $3, $4, $5, $6, $7, $8) returning id`,
+    [
+      session.organization.id,
+      projectId,
+      sku,
+      overrides.name ?? `Product ${sku}`,
+      overrides.status ?? 'approved',
+      overrides.description ?? null,
+      overrides.brand ?? null,
+      overrides.category ?? null,
+    ],
+  );
+  return row!.id;
+}
+
+async function addAttribute(
+  session: Session,
+  productId: string,
+  key: string,
+  label: string,
+  value: string,
+  status: string,
+  unit: string | null = null,
+  dataType = 'string',
+): Promise<void> {
+  const db = await getDb();
+  await db.query(
+    `insert into product_attributes
+       (organization_id, product_id, key, label, group_name, value, unit, data_type, confidence, status)
+     values ($1, $2, $3, $4, 'technical', $5, $6, $7, 0.9, $8)`,
+    [session.organization.id, productId, key, label, value, unit, dataType, status],
+  );
+}
+
+async function addClassification(
+  session: Session,
+  productId: string,
+  classCode: string,
+  className: string,
+  status: string,
+): Promise<void> {
+  const db = await getDb();
+  await db.query(
+    `insert into classification_mappings
+       (organization_id, product_id, scheme, class_code, class_name, confidence, status)
+     values ($1, $2, 'ETIM', $3, $4, 0.8, $5)`,
+    [session.organization.id, productId, classCode, className, status],
+  );
+}
+
+async function requestExport(session: Session, projectId: string, payload: Record<string, unknown> = {}) {
+  return app.inject({
+    method: 'POST',
+    url: '/api/exports',
+    headers: { authorization: `Bearer ${session.token}` },
+    payload: { projectId, format: 'csv', ...payload },
+  });
+}
+
+async function readExportArtifactBuffer(session: Session, jobId: string, kind: 'catalogue' | 'errors'): Promise<Buffer> {
+  const db = await getDb();
+  const column = kind === 'catalogue' ? 'storage_key' : 'error_report_key';
+  const row = await db.one<Record<string, string | null>>(
+    `select ${column} from export_jobs where id = $1 and organization_id = $2`,
+    [jobId, session.organization.id],
+  );
+  const key = row?.[column];
+  expect(key, `missing ${column} for export ${jobId}`).toBeTruthy();
+  return getStorage().get(key!);
+}
+
+async function readExportArtifact(session: Session, jobId: string, kind: 'catalogue' | 'errors'): Promise<string> {
+  return (await readExportArtifactBuffer(session, jobId, kind)).toString('utf8');
+}
+
+function parseCsvOutput(text: string): string[][] {
+  const clean = text.replace(/^\uFEFF/, '');
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let field = '';
+  let quoted = false;
+  for (let i = 0; i < clean.length; i++) {
+    const char = clean[i]!;
+    if (quoted) {
+      if (char === '"') {
+        if (clean[i + 1] === '"') {
+          field += '"';
+          i++;
+        } else {
+          quoted = false;
+        }
+      } else {
+        field += char;
+      }
+    } else if (char === '"') {
+      quoted = true;
+    } else if (char === ',') {
+      row.push(field);
+      field = '';
+    } else if (char === '\r' && clean[i + 1] === '\n') {
+      row.push(field);
+      rows.push(row);
+      row = [];
+      field = '';
+      i++;
+    } else if (char === '\n') {
+      row.push(field);
+      rows.push(row);
+      row = [];
+      field = '';
+    } else {
+      field += char;
+    }
+  }
+  if (field !== '' || row.length > 0) {
+    row.push(field);
+    rows.push(row);
+  }
+  return rows;
+}
+
+function rowsByColumn(csv: string, keyColumn: string): { header: string[]; rows: Map<string, string[]> } {
+  const parsed = parseCsvOutput(csv);
+  const header = parsed[0]!;
+  const keyIndex = header.indexOf(keyColumn);
+  expect(keyIndex, `missing ${keyColumn} column`).toBeGreaterThanOrEqual(0);
+  const rows = new Map<string, string[]>();
+  for (const row of parsed.slice(1)) rows.set(row[keyIndex]!, row);
+  return { header, rows };
 }
 
 beforeAll(async () => {
@@ -293,5 +452,464 @@ describe('export gate', () => {
     expect(exported.json().productCount).toBe(1);
     expect(exported.json().errors).toHaveLength(2);
     expect(exported.json().message).toContain('1 product(s) were excluded');
+  });
+});
+
+describe('export attribute approval', () => {
+  it('exports approved attributes only and excludes extracted, suggested and rejected attributes', async () => {
+    const session = await register('Attribute Export Elektro', 'owner@attribute-export.test');
+    const project = await createProject(session, 'Attribute export catalogue');
+    const productId = await createProduct(session, project.id, 'ATTR-1', { name: 'Attribute breaker' });
+
+    await addAttribute(session, productId, 'voltage', 'Rated voltage', '230', 'approved', 'V');
+    await addAttribute(session, productId, 'current', 'Rated current', '16', 'extracted', 'A');
+    await addAttribute(session, productId, 'power', 'Rated power', '3.5', 'suggested', 'kW');
+    await addAttribute(session, productId, 'weight', 'Weight', '1.2', 'rejected', 'kg');
+
+    const response = await requestExport(session, project.id, { mapping: FULL_MAPPING });
+    expect(response.statusCode, response.body).toBe(201);
+    expect(response.json().productCount).toBe(1);
+
+    const csv = await readExportArtifact(session, response.json().id, 'catalogue');
+    expect(csv).toContain('Rated voltage: 230 V');
+    expect(csv).not.toContain('Rated current');
+    expect(csv).not.toContain('Rated power');
+    expect(csv).not.toContain('Weight:');
+  });
+
+  it('does not leak an attribute extracted after the product was approved', async () => {
+    const session = await register('Late Attribute Elektro', 'owner@late-attribute.test');
+    const project = await createProject(session, 'Late attribute catalogue');
+    const productId = await createProduct(session, project.id, 'LATE-1', { name: 'Already approved' });
+    await addAttribute(session, productId, 'voltage', 'Rated voltage', '400', 'approved', 'V');
+
+    // The product is already approved; this new extraction must stay unpublished.
+    await addAttribute(session, productId, 'current', 'Rated current', '32', 'extracted', 'A');
+
+    const response = await requestExport(session, project.id, { mapping: FULL_MAPPING });
+    expect(response.statusCode, response.body).toBe(201);
+
+    const csv = await readExportArtifact(session, response.json().id, 'catalogue');
+    expect(csv).toContain('Rated voltage: 400 V');
+    expect(csv).not.toContain('Rated current');
+  });
+
+  it('applies the approved-attribute policy to JSON and XLSX exports too', async () => {
+    const session = await register('Multi Format Elektro', 'owner@multi-format.test');
+    const project = await createProject(session, 'Multi format catalogue');
+    const productId = await createProduct(session, project.id, 'MULTI-1', { name: 'Multi format breaker' });
+    await addAttribute(session, productId, 'voltage', 'Rated voltage', '230', 'approved', 'V');
+    await addAttribute(session, productId, 'current', 'Rated current', '10', 'extracted', 'A');
+
+    const jsonResponse = await requestExport(session, project.id, { format: 'json', mapping: FULL_MAPPING });
+    expect(jsonResponse.statusCode, jsonResponse.body).toBe(201);
+    const json = JSON.parse(await readExportArtifact(session, jsonResponse.json().id, 'catalogue')) as {
+      _meta: { specifications: Record<string, { value: string; unit: string | null }> };
+    }[];
+    expect(json).toHaveLength(1);
+    expect(json[0]!._meta.specifications).toEqual({ voltage: { value: '230', unit: 'V' } });
+    expect(JSON.stringify(json)).not.toContain('current');
+
+    const xlsxResponse = await requestExport(session, project.id, { format: 'xlsx', mapping: FULL_MAPPING });
+    expect(xlsxResponse.statusCode, xlsxResponse.body).toBe(201);
+    const buffer = await readExportArtifactBuffer(session, xlsxResponse.json().id, 'catalogue');
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(buffer as unknown as ArrayBuffer);
+    const sheet = workbook.getWorksheet('Catalogue')!;
+    const headerValues = sheet.getRow(1).values as unknown[];
+    const specificationsColumn = headerValues.indexOf('Specifications');
+    expect(specificationsColumn).toBeGreaterThan(0);
+    const specifications = String(sheet.getRow(2).getCell(specificationsColumn).value ?? '');
+    expect(specifications).toContain('Rated voltage: 230 V');
+    expect(specifications).not.toContain('Rated current');
+  });
+});
+
+describe('export classification approval', () => {
+  it('exports approved classifications only and tolerates missing classifications', async () => {
+    const session = await register('Classification Export Elektro', 'owner@classification-export.test');
+    const project = await createProject(session, 'Classification export catalogue');
+
+    const approvedProduct = await createProduct(session, project.id, 'CLS-APPROVED');
+    await addClassification(session, approvedProduct, 'ETIM-APP', 'Approved class', 'approved');
+    const suggestedProduct = await createProduct(session, project.id, 'CLS-SUGGESTED');
+    await addClassification(session, suggestedProduct, 'ETIM-SUGGESTED', 'Suggested class', 'suggested');
+    const rejectedProduct = await createProduct(session, project.id, 'CLS-REJECTED');
+    await addClassification(session, rejectedProduct, 'ETIM-REJECTED', 'Rejected class', 'rejected');
+    await createProduct(session, project.id, 'CLS-MISSING');
+
+    const response = await requestExport(session, project.id, { mapping: FULL_MAPPING });
+    expect(response.statusCode, response.body).toBe(201);
+    expect(response.json().productCount).toBe(4);
+
+    const csv = await readExportArtifact(session, response.json().id, 'catalogue');
+    const { header, rows } = rowsByColumn(csv, 'SKU');
+    const etimColumn = header.indexOf('ETIM class');
+    expect(etimColumn).toBeGreaterThanOrEqual(0);
+
+    expect(rows.get('CLS-APPROVED')![etimColumn]).toBe('ETIM-APP Approved class');
+    expect(rows.get('CLS-SUGGESTED')![etimColumn]).toBe('');
+    expect(rows.get('CLS-REJECTED')![etimColumn]).toBe('');
+    expect(rows.get('CLS-MISSING')![etimColumn]).toBe('');
+    expect(csv).not.toContain('ETIM-SUGGESTED');
+    expect(csv).not.toContain('ETIM-REJECTED');
+
+    const jsonResponse = await requestExport(session, project.id, { format: 'json', mapping: FULL_MAPPING });
+    expect(jsonResponse.statusCode, jsonResponse.body).toBe(201);
+    const json = JSON.parse(await readExportArtifact(session, jsonResponse.json().id, 'catalogue')) as {
+      SKU: string;
+      _meta: { etim: { code: string; name: string } | null };
+    }[];
+    const bySku = new Map(json.map((product) => [product.SKU, product]));
+    expect(bySku.get('CLS-APPROVED')!._meta.etim).toEqual({ code: 'ETIM-APP', name: 'Approved class' });
+    expect(bySku.get('CLS-SUGGESTED')!._meta.etim).toBeNull();
+    expect(bySku.get('CLS-REJECTED')!._meta.etim).toBeNull();
+    expect(bySku.get('CLS-MISSING')!._meta.etim).toBeNull();
+  });
+
+  it('applies the approved-classification policy to XLSX exports', async () => {
+    const session = await register('Classification XLSX Elektro', 'owner@classification-xlsx.test');
+    const project = await createProject(session, 'Classification xlsx catalogue');
+
+    const approvedProduct = await createProduct(session, project.id, 'XLSX-APPROVED');
+    await addClassification(session, approvedProduct, 'ETIM-XLSX', 'Approved XLSX class', 'approved');
+    const suggestedProduct = await createProduct(session, project.id, 'XLSX-SUGGESTED');
+    await addClassification(session, suggestedProduct, 'ETIM-XLSX-SUGGESTED', 'Suggested XLSX class', 'suggested');
+    const rejectedProduct = await createProduct(session, project.id, 'XLSX-REJECTED');
+    await addClassification(session, rejectedProduct, 'ETIM-XLSX-REJECTED', 'Rejected XLSX class', 'rejected');
+
+    const response = await requestExport(session, project.id, { format: 'xlsx', mapping: FULL_MAPPING });
+    expect(response.statusCode, response.body).toBe(201);
+    expect(response.json().productCount).toBe(3);
+
+    const buffer = await readExportArtifactBuffer(session, response.json().id, 'catalogue');
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(buffer as unknown as ArrayBuffer);
+    const sheet = workbook.getWorksheet('Catalogue')!;
+    const headerValues = sheet.getRow(1).values as unknown[];
+    const skuColumn = headerValues.indexOf('SKU');
+    const etimColumn = headerValues.indexOf('ETIM class');
+    expect(skuColumn).toBeGreaterThan(0);
+    expect(etimColumn).toBeGreaterThan(0);
+
+    const exported = new Map<string, string>();
+    sheet.eachRow((row, rowNumber) => {
+      if (rowNumber === 1) return;
+      const sku = String(row.getCell(skuColumn).value ?? '');
+      exported.set(sku, String(row.getCell(etimColumn).value ?? ''));
+    });
+
+    expect(exported.get('XLSX-APPROVED')).toBe('ETIM-XLSX Approved XLSX class');
+    expect(exported.get('XLSX-SUGGESTED')).toBe('');
+    expect(exported.get('XLSX-REJECTED')).toBe('');
+  });
+});
+
+describe('export tenant scoping', () => {
+  it('cannot expose another organization\'s product through product IDs', async () => {
+    const alpha = await register('Cross Export Alpha', 'owner@cross-export-alpha.test');
+    const alphaProject = await createProject(alpha, 'Alpha cross export catalogue');
+    const alphaProduct = await createProduct(alpha, alphaProject.id, 'ALPHA-SECRET', { name: 'Alpha secret' });
+
+    const beta = await register('Cross Export Beta', 'owner@cross-export-beta.test');
+    const betaProject = await createProject(beta, 'Beta cross export catalogue');
+    const betaProduct = await createProduct(beta, betaProject.id, 'BETA-1', { name: 'Beta product' });
+
+    const response = await requestExport(beta, betaProject.id, { productIds: [alphaProduct, betaProduct] });
+    expect(response.statusCode, response.body).toBe(201);
+    expect(response.json().productCount).toBe(1);
+    const csv = await readExportArtifact(beta, response.json().id, 'catalogue');
+    expect(csv).toContain('BETA-1');
+    expect(csv).not.toContain('ALPHA-SECRET');
+
+    const foreignProject = await requestExport(beta, alphaProject.id);
+    expect(foreignProject.statusCode).toBe(404);
+  });
+
+  it('does not export products from another project in the same organization', async () => {
+    const session = await register('Cross Project Elektro', 'owner@cross-project.test');
+    const projectA = await createProject(session, 'Cross project A');
+    const projectB = await createProject(session, 'Cross project B');
+    const productA = await createProduct(session, projectA.id, 'PROJECT-A-1', { name: 'Project A product' });
+    const productB = await createProduct(session, projectB.id, 'PROJECT-B-1', { name: 'Project B product' });
+
+    const response = await requestExport(session, projectB.id, { productIds: [productA, productB] });
+    expect(response.statusCode, response.body).toBe(201);
+    expect(response.json().productCount).toBe(1);
+    const csv = await readExportArtifact(session, response.json().id, 'catalogue');
+    expect(csv).toContain('PROJECT-B-1');
+    expect(csv).not.toContain('PROJECT-A-1');
+  });
+});
+
+describe('CSV formula injection protection', () => {
+  it('neutralises dangerous prefixes while preserving quoting, multiline text and negative numbers', async () => {
+    const session = await register('CSV Safety Elektro', 'owner@csv-safety.test');
+    const project = await createProject(session, 'CSV safety catalogue');
+
+    const dangerous = await createProduct(session, project.id, '=1+1', {
+      name: '+SUM(1,1)',
+      description: '@SUM(1,1)',
+      brand: '-2+3',
+      category: '\t=1+1',
+    });
+    await addClassification(session, dangerous, '=ETIM-1', 'Class', 'approved');
+    await addAttribute(session, dangerous, 'formula', '=Formula', '1+1', 'approved');
+    await addAttribute(session, dangerous, 'voltage', 'Rated voltage', '-12.5', 'approved', 'V');
+
+    const textProduct = await createProduct(session, project.id, 'TEXT-1', {
+      name: 'He said "hi", then left',
+      description: 'First line\nSecond line, with comma',
+      brand: '   +SUM(1,1)',
+      category: 'A, B',
+    });
+    await addAttribute(session, textProduct, 'cr', '\r=CR', '1', 'approved');
+
+    const numericProduct = await createProduct(session, project.id, 'NUM-1', { name: 'Numeric product' });
+    await addAttribute(session, numericProduct, 'temperature', 'Operating temperature', '-40', 'approved', '°C');
+
+    const response = await requestExport(session, project.id, { mapping: FULL_MAPPING });
+    expect(response.statusCode, response.body).toBe(201);
+    const csv = await readExportArtifact(session, response.json().id, 'catalogue');
+    const { header, rows } = rowsByColumn(csv, 'SKU');
+    const column = (name: string) => {
+      const index = header.indexOf(name);
+      expect(index).toBeGreaterThanOrEqual(0);
+      return index;
+    };
+
+    const dangerousRow = rows.get("'=1+1");
+    expect(dangerousRow, csv).toBeTruthy();
+    expect(dangerousRow![column('Product name')]).toBe("'+SUM(1,1)");
+    expect(dangerousRow![column('Description')]).toBe("'@SUM(1,1)");
+    expect(dangerousRow![column('Brand')]).toBe("'-2+3");
+    expect(dangerousRow![column('Category')]).toBe("'\t=1+1");
+    expect(dangerousRow![column('ETIM class')]).toBe("'=ETIM-1 Class");
+    expect(dangerousRow![column('Specifications')]).toContain("'=Formula: 1+1");
+    expect(dangerousRow![column('Specifications')]).toContain('Rated voltage: -12.5 V');
+
+    const textRow = rows.get('TEXT-1');
+    expect(textRow, csv).toBeTruthy();
+    expect(textRow![column('Product name')]).toBe('He said "hi", then left');
+    expect(textRow![column('Description')]).toBe('First line\nSecond line, with comma');
+    expect(textRow![column('Brand')]).toBe("'   +SUM(1,1)");
+    expect(textRow![column('Category')]).toBe('A, B');
+    expect(textRow![column('Specifications')]).toBe("'\r=CR: 1");
+
+    expect(rows.get('NUM-1')![column('Specifications')]).toBe('Operating temperature: -40 °C');
+
+    // The stored CSV itself must use standard quoting for quotes, commas and newlines.
+    expect(csv).toContain('"He said ""hi"", then left"');
+    expect(csv).toContain('"First line\nSecond line, with comma"');
+    expect(csv).toContain('"A, B"');
+  });
+
+  it('keeps signed values only for validated unit-less numeric attributes', async () => {
+    const session = await register('Numeric Scope Elektro', 'owner@numeric-scope.test');
+    const project = await createProject(session, 'Numeric scope catalogue');
+    const productId = await createProduct(session, project.id, 'NUMERIC-1', {
+      name: 'Numeric product',
+      description: '-40 °C',
+    });
+    await addAttribute(session, productId, 'poles', 'Number of poles', '-40', 'approved', null, 'number');
+    await addAttribute(session, productId, 'frequency', 'Frequency', '-1e3', 'approved', null, 'number');
+    await addAttribute(session, productId, 'operating_temperature', 'Operating temperature', '-40', 'approved', '°C', 'number');
+    await addAttribute(session, productId, 'material', 'Material', '-1e3', 'approved', null, 'string');
+    await addAttribute(session, productId, 'height', 'Height', '-12.5', 'approved', null, 'number');
+    await addAttribute(session, productId, 'width', 'Width', '+3.5', 'approved', null, 'number');
+
+    await createProduct(session, project.id, '-1e3', { name: 'Text SKU product' });
+
+    const mapping = [
+      { column: 'SKU', source: 'field', attributeKey: 'sku' },
+      { column: 'Product name', source: 'field', attributeKey: 'name' },
+      { column: 'Description', source: 'field', attributeKey: 'description' },
+      { column: 'Poles', source: 'attribute', attributeKey: 'poles' },
+      { column: 'Frequency', source: 'attribute', attributeKey: 'frequency' },
+      { column: 'Temperature', source: 'attribute', attributeKey: 'operating_temperature' },
+      { column: 'Material', source: 'attribute', attributeKey: 'material' },
+      { column: 'Height', source: 'attribute', attributeKey: 'height' },
+      { column: 'Width', source: 'attribute', attributeKey: 'width' },
+    ];
+
+    const response = await requestExport(session, project.id, { mapping });
+    expect(response.statusCode, response.body).toBe(201);
+    const csv = await readExportArtifact(session, response.json().id, 'catalogue');
+    const { header, rows } = rowsByColumn(csv, 'SKU');
+    const column = (name: string) => {
+      const index = header.indexOf(name);
+      expect(index).toBeGreaterThanOrEqual(0);
+      return index;
+    };
+
+    const numericRow = rows.get('NUMERIC-1');
+    expect(numericRow, csv).toBeTruthy();
+    // Unit-bearing text is sanitised even when it contains a valid number.
+    expect(numericRow![column('Description')]).toBe("'-40 °C");
+    // Unit-less numeric attributes keep their sign.
+    expect(numericRow![column('Poles')]).toBe('-40');
+    expect(numericRow![column('Frequency')]).toBe('-1e3');
+    expect(numericRow![column('Height')]).toBe('-12.5');
+    expect(numericRow![column('Width')]).toBe('+3.5');
+    // A unit-bearing numeric attribute is still sanitised.
+    expect(numericRow![column('Temperature')]).toBe("'-40 °C");
+    // A string attribute never receives the numeric exemption.
+    expect(numericRow![column('Material')]).toBe("'-1e3");
+
+    const textSkuRow = rows.get("'-1e3");
+    expect(textSkuRow, csv).toBeTruthy();
+    expect(textSkuRow![column('Product name')]).toBe('Text SKU product');
+
+    expect(csv).toContain("'-40 °C");
+    expect(csv).toContain("'-1e3");
+  });
+
+  it('neutralises malformed signed formulas even in numeric attribute columns', async () => {
+    const session = await register('Malformed Formula Elektro', 'owner@malformed-formula.test');
+    const project = await createProject(session, 'Malformed formula catalogue');
+    const productId = await createProduct(session, project.id, 'MALFORMED-1', {
+      name: '-1+CMD(1)',
+      description: '+1-2',
+      brand: '-12.5=1+1',
+    });
+    await addAttribute(session, productId, 'poles', 'Number of poles', '-1+CMD(1)', 'approved', null, 'number');
+    await addAttribute(session, productId, 'frequency', 'Frequency', '+1-2', 'approved', null, 'number');
+    await addAttribute(session, productId, 'height', 'Height', '-12.5=...', 'approved', null, 'number');
+    await addAttribute(session, productId, 'width', 'Width', '-1e3+...', 'approved', null, 'number');
+
+    const mapping = [
+      { column: 'SKU', source: 'field', attributeKey: 'sku' },
+      { column: 'Product name', source: 'field', attributeKey: 'name' },
+      { column: 'Description', source: 'field', attributeKey: 'description' },
+      { column: 'Brand', source: 'field', attributeKey: 'brand' },
+      { column: 'Poles', source: 'attribute', attributeKey: 'poles' },
+      { column: 'Frequency', source: 'attribute', attributeKey: 'frequency' },
+      { column: 'Height', source: 'attribute', attributeKey: 'height' },
+      { column: 'Width', source: 'attribute', attributeKey: 'width' },
+    ];
+
+    const response = await requestExport(session, project.id, { mapping });
+    expect(response.statusCode, response.body).toBe(201);
+    const csv = await readExportArtifact(session, response.json().id, 'catalogue');
+    const { header, rows } = rowsByColumn(csv, 'SKU');
+    const column = (name: string) => {
+      const index = header.indexOf(name);
+      expect(index).toBeGreaterThanOrEqual(0);
+      return index;
+    };
+
+    const row = rows.get('MALFORMED-1');
+    expect(row, csv).toBeTruthy();
+    expect(row![column('Product name')]).toBe("'-1+CMD(1)");
+    expect(row![column('Description')]).toBe("'+1-2");
+    expect(row![column('Brand')]).toBe("'-12.5=1+1");
+    expect(row![column('Poles')]).toBe("'-1+CMD(1)");
+    expect(row![column('Frequency')]).toBe("'+1-2");
+    expect(row![column('Height')]).toBe("'-12.5=...");
+    expect(row![column('Width')]).toBe("'-1e3+...");
+  });
+
+  it('detects dangerous prefixes behind Unicode controls and whitespace without removing them', async () => {
+    const session = await register('Unicode Prefix Elektro', 'owner@unicode-prefix.test');
+    const project = await createProject(session, 'Unicode prefix catalogue');
+    await createProduct(session, project.id, 'UNICODE-1');
+
+    const values: Record<string, string> = {
+      LF: '\n=1+1',
+      Controls: '\u0000 \t\r=1+1',
+      DEL: '\u007f=1+1',
+      NEL: '\u0085=1+1',
+      ZWSP: '\u200b=1+1',
+      NBSP: '\u00a0=1+1',
+    };
+    const mapping = Object.entries(values).map(([column, value]) => ({
+      column,
+      source: 'constant',
+      attributeKey: value,
+    }));
+
+    const response = await requestExport(session, project.id, { mapping });
+    expect(response.statusCode, response.body).toBe(201);
+    const csv = await readExportArtifact(session, response.json().id, 'catalogue');
+    const parsed = parseCsvOutput(csv);
+    expect(parsed[0]).toEqual(Object.keys(values));
+
+    const row = parsed[1]!;
+    for (const [index, value] of Object.values(values).entries()) {
+      expect(row[index]).toBe(`'${value}`);
+    }
+  });
+
+  it('quotes tab-containing fields and headers', async () => {
+    const session = await register('Tab Quoting Elektro', 'owner@tab-quoting.test');
+    const project = await createProject(session, 'Tab quoting catalogue');
+    const productId = await createProduct(session, project.id, 'TAB-1', { name: 'Tab\there' });
+    await addAttribute(session, productId, 'material', 'Material\tgrade', 'PA\t6', 'approved');
+
+    const mapping = [
+      { column: 'SKU', source: 'field', attributeKey: 'sku' },
+      { column: 'Head\tTab', source: 'field', attributeKey: 'name' },
+      { column: 'Material\tcol', source: 'attribute', attributeKey: 'material' },
+    ];
+
+    const response = await requestExport(session, project.id, { mapping });
+    expect(response.statusCode, response.body).toBe(201);
+    const csv = await readExportArtifact(session, response.json().id, 'catalogue');
+    expect(csv).toContain('"Head\tTab"');
+    expect(csv).toContain('"Tab\there"');
+    expect(csv).toContain('"PA\t6"');
+
+    const parsed = parseCsvOutput(csv);
+    expect(parsed[0]).toEqual(['SKU', 'Head\tTab', 'Material\tcol']);
+    expect(parsed[1]).toEqual(['TAB-1', 'Tab\there', 'PA\t6']);
+  });
+
+  it('sanitises user-controlled column headers', async () => {
+    const session = await register('CSV Header Elektro', 'owner@csv-header.test');
+    const project = await createProject(session, 'CSV header catalogue');
+    await createProduct(session, project.id, 'HEADER-1');
+
+    const response = await requestExport(session, project.id, {
+      mapping: [{ column: '=Header', source: 'constant', attributeKey: 'value' }],
+    });
+    expect(response.statusCode, response.body).toBe(201);
+    const csv = await readExportArtifact(session, response.json().id, 'catalogue');
+    const parsed = parseCsvOutput(csv);
+    expect(parsed[0]).toEqual(["'=Header"]);
+    expect(parsed[1]).toEqual(['value']);
+  });
+
+  it('sanitises the validation error report', async () => {
+    const session = await register('CSV Error Elektro', 'owner@csv-error.test');
+    const project = await createProject(session, 'CSV error catalogue');
+    const productId = await createProduct(session, project.id, '=sku', { name: 'Blocked product' });
+    const db = await getDb();
+    await db.query(
+      `insert into validation_issues (organization_id, product_id, rule_code, severity, field, message)
+       values ($1, $2, 'CONFLICT_SPEC', 'critical', '@field', '=HYPERLINK("http://evil","click")')`,
+      [session.organization.id, productId],
+    );
+    await db.query(
+      `insert into validation_issues (organization_id, product_id, rule_code, severity, field, message)
+       values ($1, $2, 'CONFLICT_FIELD', 'critical', '+field', 'Details, with "quotes"
+and a newline')`,
+      [session.organization.id, productId],
+    );
+
+    const response = await requestExport(session, project.id);
+    expect(response.statusCode, response.body).toBe(422);
+    const csv = await readExportArtifact(session, response.json().id, 'errors');
+    const parsed = parseCsvOutput(csv);
+    expect(parsed[0]).toEqual(['Product ID', 'SKU', 'Field', 'Severity', 'Message']);
+
+    const hyperlinkRow = parsed.slice(1).find((row) => row[4]!.startsWith("'=HYPERLINK"));
+    expect(hyperlinkRow, csv).toBeTruthy();
+    expect(hyperlinkRow![1]).toBe("'=sku");
+    expect(hyperlinkRow![2]).toBe("'@field");
+    expect(hyperlinkRow![4]).toBe("'=HYPERLINK(\"http://evil\",\"click\")");
+
+    const multilineRow = parsed.slice(1).find((row) => row[2] === "'+field");
+    expect(multilineRow, csv).toBeTruthy();
+    expect(multilineRow![4]).toBe('Details, with "quotes"\nand a newline');
   });
 });

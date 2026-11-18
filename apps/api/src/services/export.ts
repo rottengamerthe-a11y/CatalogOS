@@ -25,7 +25,7 @@ interface ProductRow {
   category: string | null;
   status: string;
   completeness: number | string;
-  attributes: { key: string; label: string; value: string; unit: string | null }[];
+  attributes: { key: string; label: string; value: string; unit: string | null; data_type: string }[];
   class_code: string | null;
   class_name: string | null;
   critical_issues: { field: string | null; message: string; severity: string }[];
@@ -43,20 +43,64 @@ const DEFAULT_MAPPING: ExportFieldMapping[] = [
   { column: 'Status', source: 'field', attributeKey: 'status' },
 ];
 
-function escapeCsv(value: unknown): string {
-  const text = value == null ? '' : String(value);
-  if (/[",\n\r]/.test(text)) return `"${text.replace(/"/g, '""')}"`;
+// A value that is exactly a plain decimal number. This is only used for cells the
+// export can prove are validated numeric attribute values; it is never inferred
+// from arbitrary text such as SKUs, names or unit-bearing values.
+const PLAIN_NUMBER = /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?$/;
+
+// Leading characters a spreadsheet may ignore before interpreting a formula:
+// Unicode whitespace, C0/C1 controls (including DEL and NEL) and format
+// characters such as U+200B. They are skipped for detection only and are kept
+// verbatim in the exported value.
+const LEADING_IGNORABLE = /^[\s\p{Cc}\p{Cf}]+/u;
+
+function isPlainNumber(text: string): boolean {
+  return PLAIN_NUMBER.test(text) && Number.isFinite(Number(text));
+}
+
+function isFormulaLike(text: string, numericSafe: boolean): boolean {
+  if (!text) return false;
+  // A leading tab, CR or LF can be stripped by spreadsheet importers.
+  if (/^[\t\r\n]/.test(text)) return true;
+  const first = text.replace(LEADING_IGNORABLE, '').charAt(0);
+  if (first === '=' || first === '@') return true;
+  if (first === '+' || first === '-') {
+    // Only a cell that is provably a validated numeric attribute value keeps its
+    // sign. Everything else (SKUs, text, unit-bearing values, malformed numbers)
+    // is treated as a potential formula.
+    return !(numericSafe && isPlainNumber(text));
+  }
+  return false;
+}
+
+function escapeCsv(value: unknown, numericSafe = false): string {
+  const raw = value == null ? '' : String(value);
+  const text = isFormulaLike(raw, numericSafe) ? `'${raw}` : raw;
+  if (/[",\n\r\t]/.test(text)) return `"${text.replace(/"/g, '""')}"`;
   return text;
 }
 
-function toCsv(rows: Record<string, string>[], columns: string[]): string {
-  const header = columns.map(escapeCsv).join(',');
-  const body = rows.map((row) => columns.map((c) => escapeCsv(row[c])).join(',')).join('\r\n');
+interface ResolvedRow {
+  values: Record<string, string>;
+  /** Columns whose value is a validated, unit-less numeric attribute. */
+  numericColumns: Set<string>;
+}
+
+function toCsv(rows: ResolvedRow[], columns: string[]): string {
+  const header = columns.map((c) => escapeCsv(c)).join(',');
+  const body = rows
+    .map((row) => columns.map((c) => escapeCsv(row.values[c], row.numericColumns.has(c))).join(','))
+    .join('\r\n');
   return `\uFEFF${header}\r\n${body}`;
 }
 
-export function resolveRow(product: ProductRow, mapping: ExportFieldMapping[]): Record<string, string> {
-  const output: Record<string, string> = {};
+function isNumericAttributeValue(attribute: ProductRow['attributes'][number]): boolean {
+  return attribute.data_type === 'number' && !attribute.unit && isPlainNumber(attribute.value);
+}
+
+export function resolveRow(product: ProductRow, mapping: ExportFieldMapping[]): ResolvedRow {
+  const values: Record<string, string> = {};
+  const numericColumns = new Set<string>();
   const attributes = new Map(product.attributes.map((a) => [a.key, a]));
   for (const field of mapping) {
     let value = '';
@@ -66,7 +110,10 @@ export function resolveRow(product: ProductRow, mapping: ExportFieldMapping[]): 
       value = direct == null ? '' : String(direct);
     } else if (field.source === 'attribute') {
       const attr = attributes.get(field.attributeKey ?? '');
-      value = attr ? `${attr.value}${attr.unit ? ` ${attr.unit}` : ''}` : '';
+      if (attr) {
+        value = `${attr.value}${attr.unit ? ` ${attr.unit}` : ''}`;
+        if (isNumericAttributeValue(attr)) numericColumns.add(field.column);
+      }
     } else if (field.source === 'attributes') {
       value = product.attributes
         .map((a) => `${a.label}: ${a.value}${a.unit ? ` ${a.unit}` : ''}`)
@@ -76,9 +123,9 @@ export function resolveRow(product: ProductRow, mapping: ExportFieldMapping[]): 
     } else if (field.source === 'constant') {
       value = field.attributeKey ?? '';
     }
-    output[field.column] = value;
+    values[field.column] = value;
   }
-  return output;
+  return { values, numericColumns };
 }
 
 export async function runExport(
@@ -162,7 +209,7 @@ export async function runExport(
     mimeType = 'text/csv';
   } else if (request.format === 'json') {
     const json = exportable.map((product, index) => ({
-      ...rows[index],
+      ...rows[index]!.values,
       _meta: {
         productId: product.id,
         category: product.category,
@@ -182,7 +229,7 @@ export async function runExport(
     const sheet = workbook.addWorksheet('Catalogue');
     sheet.addRow(columns);
     sheet.getRow(1).font = { bold: true };
-    for (const row of rows) sheet.addRow(columns.map((c) => row[c] ?? ''));
+    for (const row of rows) sheet.addRow(columns.map((c) => row.values[c] ?? ''));
     sheet.columns.forEach((col) => {
       col.width = Math.min(60, Math.max(12, ...(col.values ?? []).map((v) => String(v ?? '').length + 2)));
     });
@@ -263,16 +310,22 @@ async function loadProducts(request: ExportRequest): Promise<ProductRow[]> {
                       where i.product_id = p.id and i.status = 'open' and i.severity = 'critical'), '[]'::jsonb) as critical_issues,
             (select count(*)::int from validation_issues i where i.product_id = p.id and i.status = 'open') as open_issues
        from products p
-       left join classification_mappings c on c.product_id = p.id
+       left join classification_mappings c on c.product_id = p.id and c.status = 'approved'
       where ${where.join(' and ')}
       order by p.sku`,
     params,
   );
 
   for (const row of rows) {
-    const attributes = await db.query<{ key: string; label: string; value: string; unit: string | null }>(
-      `select key, label, value, unit from product_attributes
-        where product_id = $1 and status <> 'rejected' and value <> '' order by group_name, label`,
+    const attributes = await db.query<{
+      key: string;
+      label: string;
+      value: string;
+      unit: string | null;
+      data_type: string;
+    }>(
+      `select key, label, value, unit, data_type from product_attributes
+        where product_id = $1 and status = 'approved' and value <> '' order by group_name, label`,
       [row.id],
     );
     row.attributes = attributes;
@@ -288,11 +341,14 @@ async function writeErrorReport(
 ): Promise<string> {
   const csv = toCsv(
     errors.map((e) => ({
-      'Product ID': e.entityId,
-      SKU: e.sku,
-      Field: e.field ?? '',
-      Severity: e.severity,
-      Message: e.message,
+      values: {
+        'Product ID': e.entityId,
+        SKU: e.sku,
+        Field: e.field ?? '',
+        Severity: e.severity,
+        Message: e.message,
+      },
+      numericColumns: new Set<string>(),
     })),
     ['Product ID', 'SKU', 'Field', 'Severity', 'Message'],
   );

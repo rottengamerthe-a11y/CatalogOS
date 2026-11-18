@@ -187,7 +187,7 @@ export default function ExportsPage() {
           </span>
         }
         title="Publishing and exports"
-        description="Generated files only contain approved products with no open critical issues. Anything else is listed in a downloadable validation report."
+        description="Generated files only contain approved products, approved attributes and approved classifications. Products with open critical issues are excluded and listed in a downloadable validation report."
         actions={
           <>
             <Button variant="secondary" icon={<Settings2 className="h-4 w-4" />} onClick={() => setTemplateOpen(true)}>
@@ -303,7 +303,7 @@ export default function ExportsPage() {
               <span className="text-2xs text-muted">
                 {notApproved > 0
                   ? `${notApproved} product(s) will be checked and excluded with a validation report.`
-                  : 'All products are approved and pass critical validation.'}
+                  : 'All products are approved. Unapproved attributes and classifications are left out.'}
               </span>
               <Button variant="dark" onClick={() => runExport.mutate()} loading={runExport.isPending} disabled={total === 0}>
                 Generate export
@@ -319,8 +319,9 @@ export default function ExportsPage() {
               {[
                 { label: 'Product status is approved', ok: approved > 0, value: `${approved} approved` },
                 { label: 'No open critical issues', ok: (dashboard?.criticalIssues ?? 0) === 0, value: `${dashboard?.criticalIssues ?? 0} affected` },
+                { label: 'Only approved attributes included', ok: true, value: 'others omitted' },
+                { label: 'Only approved classifications included', ok: true, value: 'others omitted' },
                 { label: 'Source traceability retained', ok: true, value: 'always on' },
-                { label: 'Classification approved', ok: (dashboard?.classificationComplete ?? 0) > 0, value: `${dashboard?.classificationComplete ?? 0} approved` },
               ].map((check) => (
                 <div key={check.label} className="flex items-center gap-2.5">
                   {check.ok ? (
@@ -610,8 +611,8 @@ export default function ExportsPage() {
       <div className="mt-3 flex items-start gap-2 rounded-md border border-dashed border-line-strong bg-surface/60 px-4 py-3 text-2xs leading-5 text-muted">
         <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-signal" />
         <span>
-          Exported files contain only values that exist in your source documents or were verified by a reviewer. Missing technical data is exported as an empty
-          field, never as an estimate.
+          Exported files contain only approved products, attributes and classifications, and only values that exist in your source documents or were verified by
+          a reviewer. Unapproved attributes and classifications are omitted, not estimated. Missing technical data is exported as an empty field.
         </span>
       </div>
 
