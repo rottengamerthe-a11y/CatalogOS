@@ -22,7 +22,7 @@ Fields that are absent in the source stay absent. CatalogOS never invents a tech
 | API | Node 20+, TypeScript, Fastify 5, Zod |
 | Database | PostgreSQL — embedded PGlite for zero-setup local use, Supabase/Postgres in production |
 | Files | Local disk with signed HMAC links, or Supabase Storage |
-| Auth | Local JWT (HS256, scrypt passwords) or Supabase JWT/JWKS |
+| Auth | Local JWT (HS256, scrypt passwords). Supabase Auth is **not supported** in this release. |
 | Extraction | Deterministic first (ExcelJS, PDF text layer); optional OpenAI/Anthropic fallback for unparsed PDF pages |
 | Background work | In-process ingestion queue with persisted job state and retries |
 
@@ -93,23 +93,28 @@ The defaults are intentionally zero-service. The settings that matter for produc
 
 | Variable | Purpose |
 | --- | --- |
+| `NODE_ENV` | **Required.** One of `development`, `test`, `staging`, `production`. Unset or unknown values refuse startup. |
 | `DATABASE_URL` | Postgres/Supabase connection string. When set, the `pg` driver replaces PGlite. |
-| `AUTH_SECRET` | HMAC secret for local JWTs and signed download links. Change it. |
-| `AUTH_MODE` | `local` (default) or `supabase`. |
-| `SUPABASE_URL` | Project URL, used to verify Supabase JWTs against its JWKS. |
-| `STORAGE_DRIVER` | `local` or `supabase`. |
+| `AUTH_SECRET` | HMAC secret for local JWTs and signed download links. Required (32+ characters, non-placeholder) in `staging` and `production`. |
+| `AUTH_MODE` | Must be `local`. `supabase` is rejected at startup because Supabase Auth support is incomplete. |
+| `STORAGE_DRIVER` | `local` or `supabase` (file storage only; independent of authentication). |
+| `SUPABASE_URL` | Project URL, used by Supabase Storage. |
 | `SUPABASE_SERVICE_ROLE_KEY` | Server-side storage access when using Supabase Storage. |
 | `AI_PROVIDER` | `local` (default), `openai` or `anthropic`. |
 | `MAX_UPLOAD_MB` | Per-file upload limit (default 50 MB). |
 
-### Production with Supabase
+The `dev`, `db:seed` and `db:reset` scripts set `NODE_ENV=development` when it is not already set. The `start` script sets `NODE_ENV=production`. Never rely on an unset `NODE_ENV`: the API refuses to start rather than falling back to the development secret.
 
-1. Run `supabase/migrations/0001_init.sql` against the project (Supabase CLI or SQL editor). The schema includes tenant-scoped RLS policies.
-2. Set `DATABASE_URL`, `AUTH_MODE=supabase`, `SUPABASE_URL`, `STORAGE_DRIVER=supabase`, `SUPABASE_SERVICE_ROLE_KEY` and `SUPABASE_STORAGE_BUCKET`.
+### Production with Postgres / Supabase database and storage
+
+1. Apply all migrations in order (`0001_init.sql`, `0002_session_versioning.sql`, `0003_invitations.sql`) with the Supabase CLI or SQL editor. The schema includes tenant-scoped RLS policies.
+2. Set `NODE_ENV=production`, `DATABASE_URL`, a unique `AUTH_SECRET` of 32+ characters, `AUTH_MODE=local`, and (if you use Supabase Storage) `STORAGE_DRIVER=supabase`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` and `SUPABASE_STORAGE_BUCKET`.
 3. Create the storage bucket referenced by `SUPABASE_STORAGE_BUCKET`.
-4. Start the API with `npm run start -w @catalogos/api` behind your process manager.
+4. Start the API with `npm run start -w @catalogos/api` behind your process manager. The script sets `NODE_ENV=production`; if you launch Node directly, set it yourself.
 
-Auth flow in Supabase mode: the browser authenticates with Supabase, sends the Supabase access token as a Bearer token, and the API verifies it and resolves the local membership row for the organization.
+**Authentication:** the API owns local email/password authentication and issues its own HS256 JWTs. Supabase Auth (JWKS-verified Supabase tokens) is not implemented consistently yet, so `AUTH_MODE=supabase` is refused at startup instead of silently issuing incompatible local tokens. Do not configure a Supabase Auth client for the bundled web app.
+
+**Invitations:** member invitations are single-use, expire after 7 days, and are bound to the invited email and role. `POST /api/members/invite` returns the raw token once for out-of-band delivery (no email is sent); the database stores only its SHA-256 hash. Accounts that already have a password are added directly and never receive a token, so an invitation can never reset a live password. Upgrading from a build that issued signed JWT invite links invalidates any unused links: re-invite those people.
 
 ### AI provider layer
 

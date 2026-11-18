@@ -2,7 +2,8 @@ import type { FastifyInstance } from 'fastify';
 import { createHash } from 'node:crypto';
 import { getDb } from '../db/index.js';
 import { env } from '../env.js';
-import { requireAuth, requireWritable } from '../lib/context.js';
+import { requireAuth } from '../lib/context.js';
+import { requirePermission } from '../lib/permissions.js';
 import { badRequest, forbidden, notFound, tooLarge } from '../lib/errors.js';
 import { getStorage, newStorageKey, verifyStorageToken } from '../storage/index.js';
 import { recordAudit } from '../lib/audit.js';
@@ -64,7 +65,7 @@ function validateMagic(fileName: string, buffer: Buffer): string | null {
 
 export async function registerFileRoutes(app: FastifyInstance): Promise<void> {
   app.post('/api/projects/:id/files', async (request, reply) => {
-    const auth = requireWritable(request.auth);
+    const auth = requirePermission(request.auth, 'files:write');
     const { id: projectId } = request.params as { id: string };
     const db = await getDb();
     const project = await db.one('select id from catalogue_projects where id = $1 and organization_id = $2', [
@@ -198,7 +199,7 @@ export async function registerFileRoutes(app: FastifyInstance): Promise<void> {
   });
 
   app.post('/api/files/:id/process', async (request, reply) => {
-    const auth = requireWritable(request.auth);
+    const auth = requirePermission(request.auth, 'files:write');
     const { id } = request.params as { id: string };
     const db = await getDb();
     const file = await db.one('select * from uploaded_files where id = $1 and organization_id = $2', [
@@ -216,7 +217,7 @@ export async function registerFileRoutes(app: FastifyInstance): Promise<void> {
   });
 
   app.post('/api/jobs/:id/retry', async (request, reply) => {
-    const auth = requireWritable(request.auth);
+    const auth = requirePermission(request.auth, 'files:write');
     const { id } = request.params as { id: string };
     const db = await getDb();
     const job = await db.one(
@@ -239,7 +240,7 @@ export async function registerFileRoutes(app: FastifyInstance): Promise<void> {
   });
 
   app.delete('/api/files/:id', async (request) => {
-    const auth = requireWritable(request.auth);
+    const auth = requirePermission(request.auth, 'files:write');
     const { id } = request.params as { id: string };
     const db = await getDb();
     const file = await db.one('select storage_key from uploaded_files where id = $1 and organization_id = $2', [

@@ -1,11 +1,13 @@
 import type { FastifyInstance } from 'fastify';
 import { inviteMemberSchema, updateMemberSchema, updateOrganizationSchema } from '@catalogos/shared';
 import { getDb } from '../db/index.js';
-import { requireAdmin, requireAuth } from '../lib/context.js';
+import { requireAuth } from '../lib/context.js';
+import { requirePermission } from '../lib/permissions.js';
 import { conflict, notFound } from '../lib/errors.js';
 import { recordAudit } from '../lib/audit.js';
 import { mapOrganization } from '../services/workspace.js';
-import { signInviteToken } from '../lib/auth.js';
+import { createInviteToken, hashInviteToken, INVITE_TTL_DAYS } from '../lib/invitations.js';
+import { revokeUserSessions } from '../lib/sessions.js';
 
 export async function registerOrganizationRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/organization', async (request) => {
@@ -17,7 +19,7 @@ export async function registerOrganizationRoutes(app: FastifyInstance): Promise<
   });
 
   app.patch('/api/organization', async (request) => {
-    const auth = requireAdmin(request.auth);
+    const auth = requirePermission(request.auth, 'organization:manage');
     const input = updateOrganizationSchema.parse(request.body);
     const db = await getDb();
     const current = await db.one('select * from organizations where id = $1', [auth.organizationId]);
@@ -76,7 +78,7 @@ export async function registerOrganizationRoutes(app: FastifyInstance): Promise<
   });
 
   app.post('/api/members/invite', async (request, reply) => {
-    const auth = requireAdmin(request.auth);
+    const auth = requirePermission(request.auth, 'members:manage');
     const input = inviteMemberSchema.parse(request.body);
     const db = await getDb();
 
@@ -118,21 +120,40 @@ export async function registerOrganizationRoutes(app: FastifyInstance): Promise<
       userId,
       input.role,
     ]);
+
+    // Only a newly created, password-less account receives an invitation token. An
+    // existing account already has credentials and must sign in; it is never handed a
+    // token that could reset its password.
+    let inviteToken: string | null = null;
+    if (requiresPassword) {
+      const token = createInviteToken();
+      await db.query(
+        `update invitations set accepted_at = now()
+          where organization_id = $1 and user_id = $2 and accepted_at is null`,
+        [auth.organizationId, userId],
+      );
+      await db.query(
+        `insert into invitations (organization_id, user_id, email, role, token_hash, expires_at, created_by)
+         values ($1, $2, lower($3), $4, $5, now() + ($6::text || ' days')::interval, $7)`,
+        [auth.organizationId, userId, input.email, input.role, hashInviteToken(token), INVITE_TTL_DAYS, auth.userId],
+      );
+      inviteToken = token;
+    }
+
     await recordAudit(request, {
       organizationId: auth.organizationId,
       actorId: auth.userId,
       action: 'member.invited',
       entityType: 'member',
       entityId: userId,
-      metadata: { email: input.email, role: input.role },
+      metadata: { email: input.email, role: input.role, invitationIssued: requiresPassword },
     });
 
-    const inviteToken = requiresPassword ? await signInviteToken(userId!, auth.organizationId) : null;
     return reply.code(201).send({ email: input.email, role: input.role, requiresPassword, inviteToken });
   });
 
   app.patch('/api/members/:id', async (request) => {
-    const auth = requireAdmin(request.auth);
+    const auth = requirePermission(request.auth, 'members:manage');
     const { id } = request.params as { id: string };
     const input = updateMemberSchema.parse(request.body);
     const db = await getDb();
@@ -143,6 +164,8 @@ export async function registerOrganizationRoutes(app: FastifyInstance): Promise<
     if (!member) throw notFound('Member not found');
     if (member.role === 'owner') throw conflict('The owner role cannot be changed here');
     await db.query('update organization_members set role = $1 where id = $2', [input.role, id]);
+    // Invalidate every token issued with the previous role.
+    await revokeUserSessions(member.user_id);
     await recordAudit(request, {
       organizationId: auth.organizationId,
       actorId: auth.userId,
@@ -155,7 +178,7 @@ export async function registerOrganizationRoutes(app: FastifyInstance): Promise<
   });
 
   app.delete('/api/members/:id', async (request) => {
-    const auth = requireAdmin(request.auth);
+    const auth = requirePermission(request.auth, 'members:manage');
     const { id } = request.params as { id: string };
     const db = await getDb();
     const member = await db.one<{ role: string; user_id: string }>(
@@ -165,6 +188,9 @@ export async function registerOrganizationRoutes(app: FastifyInstance): Promise<
     if (!member) throw notFound('Member not found');
     if (member.role === 'owner') throw conflict('The workspace owner cannot be removed');
     await db.query('delete from organization_members where id = $1', [id]);
+    // Belt and braces: the membership is gone (fail closed), and old tokens are revoked
+    // so a later re-invite cannot revive a previously issued session.
+    await revokeUserSessions(member.user_id);
     await recordAudit(request, {
       organizationId: auth.organizationId,
       actorId: auth.userId,

@@ -6,7 +6,7 @@ import { ZodError } from 'zod';
 import { env } from './env.js';
 import { getDb, migrate } from './db/index.js';
 import { HttpError } from './lib/errors.js';
-import { claimsFromPayload, verifyToken } from './lib/auth.js';
+import { claimsFromPayload, verifyToken, type AuthClaims } from './lib/auth.js';
 import { requireAuth } from './lib/context.js';
 import { registerAuthRoutes } from './routes/auth.js';
 import { registerOrganizationRoutes } from './routes/organization.js';
@@ -19,6 +19,27 @@ import { registerInternalRoutes } from './routes/internal.js';
 import { registerReferenceRoutes } from './routes/reference.js';
 import { registerClassificationRoutes } from './routes/classification.js';
 import { startWorker } from './services/worker.js';
+
+/**
+ * Endpoints that must remain reachable without a valid bearer token. Everything else
+ * requires an authenticated, currently-active organization membership.
+ */
+const PUBLIC_PATHS = new Set([
+  '/api/health',
+  '/api/auth/login',
+  '/api/auth/register',
+  '/api/auth/accept-invite',
+  '/api/files/raw',
+]);
+
+function pathOf(url: string): string {
+  const index = url.indexOf('?');
+  return index === -1 ? url : url.slice(0, index);
+}
+
+function isPublicPath(path: string): boolean {
+  return PUBLIC_PATHS.has(path);
+}
 
 export async function buildApp(): Promise<FastifyInstance> {
   const app = Fastify({
@@ -50,31 +71,63 @@ export async function buildApp(): Promise<FastifyInstance> {
 
   app.decorateRequest('auth', undefined);
 
+  /**
+   * Authenticated requests are validated against the database on every call:
+   *   - the membership must still exist (fail closed after removal),
+   *   - the current role and internal flag override whatever the token claims,
+   *   - the token's session version must match users.session_version.
+   */
   app.addHook('onRequest', async (request, reply) => {
-    if (request.url.startsWith('/api/health')) return;
+    if (request.method === 'OPTIONS') return;
+    const path = pathOf(request.url);
+    const publicPath = isPublicPath(path);
+
     const header = request.headers.authorization;
     if (!header?.startsWith('Bearer ')) return;
+
+    let claims: AuthClaims;
     try {
       const payload = await verifyToken(header.slice(7));
-      const claims = claimsFromPayload(payload);
-      if (claims.organizationId) {
-        const db = await getDb();
-        const member = await db.one<{ role: string; email: string; is_internal: boolean }>(
-          `select m.role, u.email, u.is_internal
-             from organization_members m join users u on u.id = m.user_id
-            where m.organization_id = $1 and m.user_id = $2`,
-          [claims.organizationId, claims.userId],
-        );
-        if (member) {
-          claims.role = member.role;
-          claims.email = member.email;
-          claims.isInternal = member.is_internal;
-        }
-      }
-      request.auth = claims;
-    } catch (err) {
-      if (err instanceof HttpError) return reply.code(err.statusCode).send({ error: err.message });
+      claims = claimsFromPayload(payload);
+    } catch {
+      if (publicPath) return;
+      return reply.code(401).send({ error: 'Invalid or expired session. Please sign in again.' });
     }
+
+    if (!claims.organizationId) {
+      if (publicPath) return;
+      return reply
+        .code(401)
+        .send({ error: 'This session is not linked to an organization. Please sign in again.' });
+    }
+
+    const db = await getDb();
+    const member = await db.one<{
+      role: string;
+      email: string;
+      is_internal: boolean;
+      session_version: number;
+    }>(
+      `select m.role, u.email, u.is_internal, u.session_version
+         from organization_members m join users u on u.id = m.user_id
+        where m.organization_id = $1 and m.user_id = $2`,
+      [claims.organizationId, claims.userId],
+    );
+
+    if (!member) {
+      if (publicPath) return;
+      return reply.code(401).send({ error: 'Your membership in this organization is no longer active.' });
+    }
+
+    if (Number(member.session_version) !== claims.sessionVersion) {
+      if (publicPath) return;
+      return reply.code(401).send({ error: 'Your session has been signed out. Please sign in again.' });
+    }
+
+    claims.role = member.role;
+    claims.email = member.email;
+    claims.isInternal = member.is_internal;
+    request.auth = claims;
   });
 
   app.setErrorHandler((error, request, reply) => {
@@ -129,10 +182,9 @@ export async function buildApp(): Promise<FastifyInstance> {
   await registerClassificationRoutes(app);
 
   app.addHook('preHandler', async (request) => {
-    if (request.url.startsWith('/api/health')) return;
-    if (request.url.startsWith('/api/auth/')) return;
-    if (request.url.startsWith('/api/files/raw')) return;
-    if (request.auth) requireAuth(request.auth);
+    if (request.method === 'OPTIONS') return;
+    if (isPublicPath(pathOf(request.url))) return;
+    requireAuth(request.auth);
   });
 
   const db = await getDb();

@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
+import { assertEnvironment, DEV_AUTH_SECRET } from './lib/env-validation.js';
 
 /**
  * Load `.env` from the workspace directory first, then from the repository root.
@@ -25,8 +26,15 @@ const num = (v: string | undefined, fallback: number) => {
 
 const root = path.resolve(process.cwd());
 
+// NODE_ENV is required and must be explicit. There is deliberately no default: a
+// missing value must fail startup instead of silently selecting the development
+// fallback secret.
+const nodeEnv = process.env.NODE_ENV?.trim() ?? '';
+const configuredSecret = process.env.AUTH_SECRET?.trim() ?? '';
+const developmentOrTest = nodeEnv === 'development' || nodeEnv === 'test';
+
 export const env = {
-  nodeEnv: process.env.NODE_ENV ?? 'development',
+  nodeEnv,
   port: num(process.env.PORT, 4000),
   webOrigin: process.env.WEB_ORIGIN ?? 'http://localhost:5173',
   databaseUrl: process.env.DATABASE_URL?.trim() || null,
@@ -34,7 +42,9 @@ export const env = {
   dataDir: process.env.CATALOGOS_DATA_DIR
     ? path.resolve(process.env.CATALOGOS_DATA_DIR)
     : path.join(root, '.var'),
-  authSecret: process.env.AUTH_SECRET ?? 'catalogos-dev-secret-change-in-production',
+  // The fallback is only available in an explicitly selected development/test
+  // environment. Deployments must provide their own strong secret.
+  authSecret: configuredSecret || (developmentOrTest ? DEV_AUTH_SECRET : ''),
   authMode: (process.env.AUTH_MODE ?? 'local') as 'local' | 'supabase',
   supabaseUrl: process.env.SUPABASE_URL ?? null,
   supabaseAnonKey: process.env.SUPABASE_ANON_KEY ?? null,
@@ -55,6 +65,11 @@ export const env = {
   seedOnEmpty: bool(process.env.SEED_ON_EMPTY, true),
   rateLimitPerMinute: num(process.env.RATE_LIMIT_PER_MINUTE, 300),
 };
+
+// Fail fast rather than silently accepting an unset/unknown environment, a development
+// secret, or an unsupported authentication mode. Development and test must opt in
+// explicitly; staging and production require a real secret.
+assertEnvironment(env);
 
 export function ensureDataDir(): void {
   for (const dir of [env.dataDir, path.join(env.dataDir, 'storage'), path.join(env.dataDir, 'exports')]) {

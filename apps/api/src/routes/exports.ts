@@ -1,7 +1,8 @@
 import type { FastifyInstance } from 'fastify';
 import { createExportSchema, createTemplateSchema } from '@catalogos/shared';
 import { getDb } from '../db/index.js';
-import { requireAuth, requireWritable } from '../lib/context.js';
+import { requireAuth } from '../lib/context.js';
+import { requirePermission } from '../lib/permissions.js';
 import { badRequest, notFound } from '../lib/errors.js';
 import { getStorage } from '../storage/index.js';
 import { runExport } from '../services/export.js';
@@ -50,7 +51,7 @@ export async function registerExportRoutes(app: FastifyInstance): Promise<void> 
   });
 
   app.post('/api/export-templates', async (request, reply) => {
-    const auth = requireWritable(request.auth);
+    const auth = requirePermission(request.auth, 'exports:write');
     const input = createTemplateSchema.parse(request.body);
     const db = await getDb();
     if (input.isDefault) {
@@ -80,7 +81,7 @@ export async function registerExportRoutes(app: FastifyInstance): Promise<void> 
   });
 
   app.delete('/api/export-templates/:id', async (request) => {
-    const auth = requireWritable(request.auth);
+    const auth = requirePermission(request.auth, 'exports:write');
     const { id } = request.params as { id: string };
     const db = await getDb();
     const row = await db.one('select id from export_templates where id = $1 and organization_id = $2', [
@@ -120,7 +121,7 @@ export async function registerExportRoutes(app: FastifyInstance): Promise<void> 
   });
 
   app.post('/api/exports', async (request, reply) => {
-    const auth = requireWritable(request.auth);
+    const auth = requirePermission(request.auth, 'exports:write');
     const input = createExportSchema.parse(request.body);
     const db = await getDb();
     const project = await db.one('select id, name from catalogue_projects where id = $1 and organization_id = $2', [

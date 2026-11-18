@@ -1,7 +1,8 @@
 import type { FastifyInstance } from 'fastify';
 import { classifySchema, saveClassificationSchema } from '@catalogos/shared';
 import { getDb } from '../db/index.js';
-import { requireAuth, requireRole } from '../lib/context.js';
+import { requireAuth } from '../lib/context.js';
+import { requirePermission } from '../lib/permissions.js';
 import { badRequest, notFound } from '../lib/errors.js';
 import { recordAudit } from '../lib/audit.js';
 import { refreshProductMetrics } from '../services/ingestion.js';
@@ -40,7 +41,7 @@ export async function registerClassificationRoutes(app: FastifyInstance): Promis
   });
 
   app.post('/api/products/:id/classify', async (request, reply) => {
-    const auth = requireRole(request.auth, ['owner', 'admin', 'editor', 'reviewer']);
+    const auth = requirePermission(request.auth, 'classification:suggest');
     const { id } = request.params as { id: string };
     const input = classifySchema.parse(request.body ?? {});
     const loaded = await loadProductForClassification(auth.organizationId, id);
@@ -102,7 +103,7 @@ export async function registerClassificationRoutes(app: FastifyInstance): Promis
   });
 
   app.patch('/api/products/:id/classification', async (request) => {
-    const auth = requireRole(request.auth, ['owner', 'admin', 'editor', 'reviewer']);
+    const auth = requireAuth(request.auth);
     const { id } = request.params as { id: string };
     const input = saveClassificationSchema.parse(request.body);
     const db = await getDb();
@@ -113,6 +114,13 @@ export async function registerClassificationRoutes(app: FastifyInstance): Promis
     if (!product) throw notFound('Product not found');
 
     const current = await db.one('select * from classification_mappings where product_id = $1', [id]);
+
+    // Suggesting a mapping is review work; approving it, or changing an already
+    // approved mapping in any way (including downgrading it), is a publishing
+    // capability. This closes the reviewer/internal downgrade-and-rewrite path.
+    const targetsApproved = input.status === 'approved';
+    const editsApprovedMapping = current?.status === 'approved';
+    requirePermission(auth, targetsApproved || editsApprovedMapping ? 'classification:approve' : 'classification:suggest');
     let classCode = input.classCode ?? (current?.class_code as string | undefined);
     let className = input.className ?? (current?.class_name as string | undefined);
     let mappings = input.attributes ?? ((current?.attributes as unknown[]) ?? []);

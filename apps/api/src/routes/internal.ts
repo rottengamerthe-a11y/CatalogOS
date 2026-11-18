@@ -1,14 +1,13 @@
 import type { FastifyInstance } from 'fastify';
 import { createOnboardingTaskSchema, updateOnboardingTaskSchema } from '@catalogos/shared';
 import { getDb } from '../db/index.js';
-import { requireAdmin, requireAuth } from '../lib/context.js';
+import { requireAuth } from '../lib/context.js';
+import { requirePermission } from '../lib/permissions.js';
 import { badRequest, forbidden, notFound } from '../lib/errors.js';
 import { recordAudit } from '../lib/audit.js';
 
 function requireInternal(auth: Parameters<typeof requireAuth>[0]) {
-  const claims = requireAuth(auth);
-  if (!claims.isInternal) throw forbidden('This area is restricted to CatalogOS onboarding specialists');
-  return claims;
+  return requirePermission(auth, 'internal:access');
 }
 
 function mapTask(row: Record<string, unknown>) {
@@ -189,13 +188,16 @@ export async function registerInternalRoutes(app: FastifyInstance): Promise<void
     const auth = requireInternal(request.auth);
     const { id } = request.params as { id: string };
     const input = updateOnboardingTaskSchema.parse(request.body);
+    if (input.customerApproved !== undefined) {
+      throw forbidden('Only the customer can approve their own technical data.');
+    }
     const db = await getDb();
     const task = await db.one<{ id: string; customer_approved: boolean; organization_id: string }>(
       'select id, customer_approved, organization_id from onboarding_tasks where id = $1',
       [id],
     );
     if (!task) throw notFound('Onboarding task not found');
-    if (input.status === 'complete' && !(input.customerApproved ?? task.customer_approved)) {
+    if (input.status === 'complete' && !task.customer_approved) {
       throw badRequest(
         'The customer must approve the technical data before this onboarding task can be completed.',
       );
@@ -205,15 +207,13 @@ export async function registerInternalRoutes(app: FastifyInstance): Promise<void
          status = coalesce($1, status),
          assignee_id = coalesce($2, assignee_id),
          notes = coalesce($3, notes),
-         customer_approved = coalesce($4, customer_approved),
-         title = coalesce($5, title),
-         description = coalesce($6, description)
-       where id = $7`,
+         title = coalesce($4, title),
+         description = coalesce($5, description)
+       where id = $6`,
       [
         input.status ?? null,
         input.assigneeId ?? null,
         input.notes ?? null,
-        input.customerApproved ?? null,
         input.title ?? null,
         input.description ?? null,
         id,
@@ -249,7 +249,7 @@ export async function registerInternalRoutes(app: FastifyInstance): Promise<void
   });
 
   app.post('/api/onboarding/request', async (request, reply) => {
-    const auth = requireAdmin(request.auth);
+    const auth = requirePermission(request.auth, 'organization:manage');
     const body = (request.body ?? {}) as { projectId?: string; message?: string };
     const db = await getDb();
     const existing = await db.one(
@@ -283,7 +283,8 @@ export async function registerInternalRoutes(app: FastifyInstance): Promise<void
   });
 
   app.post('/api/onboarding/:id/approve', async (request) => {
-    const auth = requireAdmin(request.auth);
+    // Customer sign-off: owner/admin of the customer workspace, never an internal user.
+    const auth = requirePermission(request.auth, 'customer:approve');
     const { id } = request.params as { id: string };
     const db = await getDb();
     const task = await db.one('select id from onboarding_tasks where id = $1 and organization_id = $2', [

@@ -8,6 +8,7 @@ interface UserRow {
   email: string;
   full_name: string;
   is_internal: boolean;
+  session_version?: number;
   created_at: string;
 }
 
@@ -39,9 +40,10 @@ export function mapOrganization(row: Record<string, unknown>): Organization {
 
 export async function getSession(userId: string, organizationId: string): Promise<Session> {
   const db = await getDb();
-  const user = await db.one<UserRow>('select id, email, full_name, is_internal, created_at from users where id = $1', [
-    userId,
-  ]);
+  const user = await db.one<UserRow>(
+    'select id, email, full_name, is_internal, session_version, created_at from users where id = $1',
+    [userId],
+  );
   if (!user) throw new HttpError(401, 'Account not found');
   const org = await db.one('select * from organizations where id = $1', [organizationId]);
   if (!org) throw new HttpError(403, 'Organization not found');
@@ -57,6 +59,7 @@ export async function getSession(userId: string, organizationId: string): Promis
     role: membership.role,
     email: user.email,
     isInternal: user.is_internal,
+    sessionVersion: Number(user.session_version ?? 0),
   });
 
   return {

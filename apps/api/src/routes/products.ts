@@ -8,8 +8,9 @@ import {
   updateProductSchema,
 } from '@catalogos/shared';
 import { getDb } from '../db/index.js';
-import { requireAuth, requireRole, requireWritable } from '../lib/context.js';
-import { badRequest, notFound } from '../lib/errors.js';
+import { requireAuth } from '../lib/context.js';
+import { requirePermission } from '../lib/permissions.js';
+import { badRequest, forbidden, notFound } from '../lib/errors.js';
 import { recordAudit } from '../lib/audit.js';
 import { refreshProductMetrics, validateProduct } from '../services/ingestion.js';
 import { mapJob } from './files.js';
@@ -233,7 +234,7 @@ export async function registerProductRoutes(app: FastifyInstance): Promise<void>
   });
 
   app.patch('/api/products/:id', async (request) => {
-    const auth = requireWritable(request.auth);
+    const auth = requirePermission(request.auth, 'products:write');
     const { id } = request.params as { id: string };
     const input = updateProductSchema.parse(request.body);
     const db = await getDb();
@@ -243,6 +244,14 @@ export async function registerProductRoutes(app: FastifyInstance): Promise<void>
     ]);
     if (!product) throw notFound('Product not found');
 
+    // Internal support accounts may prepare non-approved records, but they must not
+    // alter published customer data (even while leaving the status untouched).
+    if (auth.isInternal && product.status === 'approved') {
+      throw forbidden(
+        'Internal support accounts cannot change approved customer data. Create an onboarding note or ask the customer to make the change.',
+      );
+    }
+
     const next = {
       sku: input.sku ?? (product.sku as string),
       name: input.name ?? (product.name as string),
@@ -251,9 +260,17 @@ export async function registerProductRoutes(app: FastifyInstance): Promise<void>
       category: input.category !== undefined ? input.category : (product.category as string | null),
       status: input.status ?? (product.status as string),
     };
-    if (next.status === 'approved' && !['owner', 'admin', 'editor', 'reviewer'].includes(auth.role)) {
-      throw badRequest('You do not have permission to approve products');
+    if (
+      next.status !== product.status &&
+      (next.status === 'approved' || next.status === 'rejected')
+    ) {
+      // Publishing/rejecting is a separate capability from editing. Editors and
+      // admins hold both; internal specialists deliberately do not.
+      requirePermission(request.auth, 'products:review');
     }
+
+    // Internal specialists never auto-approve individual attribute values.
+    const attributeStatus = auth.isInternal ? 'suggested' : 'approved';
 
     await db.query(
       `update products set sku = $1, name = $2, description = $3, brand = $4, category = $5, status = $6,
@@ -272,15 +289,15 @@ export async function registerProductRoutes(app: FastifyInstance): Promise<void>
       ]);
       if (existing) {
         await db.query(
-          `update product_attributes set value = $1, unit = $2, status = 'approved', confidence = 1, source_id = null
-            where id = $3`,
-          [attribute.value, attribute.unit ?? def.unit, existing.id],
+          `update product_attributes set value = $1, unit = $2, status = $3, confidence = 1, source_id = null
+            where id = $4`,
+          [attribute.value, attribute.unit ?? def.unit, attributeStatus, existing.id],
         );
       } else {
         await db.query(
           `insert into product_attributes
              (organization_id, product_id, key, label, group_name, value, unit, data_type, confidence, status)
-           values ($1, $2, $3, $4, $5, $6, $7, $8, 1, 'approved')`,
+           values ($1, $2, $3, $4, $5, $6, $7, $8, 1, $9)`,
           [
             auth.organizationId,
             id,
@@ -290,12 +307,13 @@ export async function registerProductRoutes(app: FastifyInstance): Promise<void>
             attribute.value,
             attribute.unit ?? def.unit,
             def.dataType,
+            attributeStatus,
           ],
         );
       }
     }
 
-    if (input.status === 'approved') {
+    if (input.status === 'approved' && !auth.isInternal) {
       await db.query(
         "update product_attributes set status = 'approved' where product_id = $1 and status <> 'rejected'",
         [id],
@@ -319,19 +337,33 @@ export async function registerProductRoutes(app: FastifyInstance): Promise<void>
   });
 
   app.post('/api/products/bulk', async (request) => {
-    const auth = requireRole(request.auth, ['owner', 'admin', 'editor', 'reviewer']);
     const input = bulkProductSchema.parse(request.body);
+    const actionPermission =
+      input.action === 'delete'
+        ? 'products:delete'
+        : input.action === 'approve' || input.action === 'reject'
+          ? 'products:review'
+          : 'products:write';
+    const auth = requirePermission(request.auth, actionPermission);
     const db = await getDb();
 
-    if (input.action === 'delete') requireWritable(request.auth);
-
     const ids = input.productIds;
-    const owned = await db.query<{ id: string; sku: string }>(
-      'select id, sku from products where organization_id = $1 and id = any($2::uuid[])',
+    const owned = await db.query<{ id: string; sku: string; status: string }>(
+      'select id, sku, status from products where organization_id = $1 and id = any($2::uuid[])',
       [auth.organizationId, ids],
     );
     const allowed = owned.map((p) => p.id);
     if (allowed.length === 0) throw notFound('No matching products were found in this workspace');
+
+    // Editing an approved record in bulk is the same silent mutation as a single PATCH.
+    if (auth.isInternal && (input.action === 'set_category' || input.action === 'set_brand')) {
+      const approvedCount = owned.filter((p) => p.status === 'approved').length;
+      if (approvedCount > 0) {
+        throw forbidden(
+          'Internal support accounts cannot change approved customer data in bulk. Create an onboarding note or ask the customer to make the change.',
+        );
+      }
+    }
 
     if (input.action === 'approve') {
       await db.query(
@@ -378,9 +410,11 @@ export async function registerProductRoutes(app: FastifyInstance): Promise<void>
   });
 
   app.patch('/api/issues/:id', async (request) => {
-    const auth = requireRole(request.auth, ['owner', 'admin', 'editor', 'reviewer']);
+    const auth = requirePermission(request.auth, 'issues:resolve');
     const { id } = request.params as { id: string };
     const input = resolveIssueSchema.parse(request.body);
+    // Applying a suggested correction mutates product data, so it needs write access.
+    if (input.applyCorrection) requirePermission(request.auth, 'products:write');
     const db = await getDb();
     const issue = await db.one<{
       id: string;
@@ -392,8 +426,21 @@ export async function registerProductRoutes(app: FastifyInstance): Promise<void>
     }>('select * from validation_issues where id = $1 and organization_id = $2', [id, auth.organizationId]);
     if (!issue) throw notFound('Validation issue not found');
 
+    const product = await db.one<{ status: string }>(
+      'select status from products where id = $1 and organization_id = $2',
+      [issue.product_id, auth.organizationId],
+    );
+
     let applied = false;
     if (input.status === 'approved' && input.applyCorrection && issue.suggestion && issue.field) {
+      // An applied correction changes customer-facing data. Internal support must not
+      // do that to an already-approved record, nor approve an attribute on its behalf.
+      if (auth.isInternal && product?.status === 'approved') {
+        throw forbidden(
+          'Internal support accounts cannot change approved customer data. Create an onboarding note or ask the customer to make the change.',
+        );
+      }
+
       const coreFields = ['sku', 'name', 'description', 'brand', 'category'];
       if (coreFields.includes(issue.field)) {
         await db.query(`update products set ${issue.field} = $1 where id = $2`, [issue.suggestion, issue.product_id]);
@@ -408,9 +455,9 @@ export async function registerProductRoutes(app: FastifyInstance): Promise<void>
           const isUnitOnly = definition?.unit === issue.suggestion;
           await db.query(
             `update product_attributes set value = case when $1 then value else $2 end,
-                    unit = case when $1 then $3 else unit end, status = 'approved', confidence = 1
+                    unit = case when $1 then $3 else unit end, status = $5, confidence = 1
               where id = $4`,
-            [isUnitOnly, issue.suggestion, issue.suggestion, attribute.id],
+            [isUnitOnly, issue.suggestion, issue.suggestion, attribute.id, auth.isInternal ? 'suggested' : 'approved'],
           );
           applied = true;
         }
@@ -435,7 +482,7 @@ export async function registerProductRoutes(app: FastifyInstance): Promise<void>
   });
 
   app.post('/api/products/:id/revalidate', async (request) => {
-    const auth = requireWritable(request.auth);
+    const auth = requirePermission(request.auth, 'products:write');
     const { id } = request.params as { id: string };
     const db = await getDb();
     const product = await db.one('select id from products where id = $1 and organization_id = $2', [
@@ -530,7 +577,7 @@ export async function registerProductRoutes(app: FastifyInstance): Promise<void>
   });
 
   app.post('/api/projects/:id/classify-batch', async (request, reply) => {
-    const auth = requireRole(request.auth, ['owner', 'admin', 'editor', 'reviewer']);
+    const auth = requirePermission(request.auth, 'classification:suggest');
     const { id: projectId } = request.params as { id: string };
     const body = (request.body ?? {}) as { productIds?: string[] };
     const db = await getDb();

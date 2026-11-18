@@ -1,7 +1,8 @@
 import type { FastifyInstance } from 'fastify';
 import { createProjectSchema, updateProjectSchema } from '@catalogos/shared';
 import { getDb } from '../db/index.js';
-import { requireAuth, requireWritable } from '../lib/context.js';
+import { requireAuth } from '../lib/context.js';
+import { requirePermission } from '../lib/permissions.js';
 import { notFound } from '../lib/errors.js';
 import { recordAudit } from '../lib/audit.js';
 
@@ -36,7 +37,7 @@ export async function registerProjectRoutes(app: FastifyInstance): Promise<void>
   });
 
   app.post('/api/projects', async (request, reply) => {
-    const auth = requireWritable(request.auth);
+    const auth = requirePermission(request.auth, 'projects:write');
     const input = createProjectSchema.parse(request.body);
     const db = await getDb();
     const row = await db.one(
@@ -73,7 +74,7 @@ export async function registerProjectRoutes(app: FastifyInstance): Promise<void>
   });
 
   app.patch('/api/projects/:id', async (request) => {
-    const auth = requireWritable(request.auth);
+    const auth = requirePermission(request.auth, 'projects:write');
     const { id } = request.params as { id: string };
     const input = updateProjectSchema.parse(request.body);
     const db = await getDb();
@@ -98,7 +99,7 @@ export async function registerProjectRoutes(app: FastifyInstance): Promise<void>
   });
 
   app.delete('/api/projects/:id', async (request) => {
-    const auth = requireWritable(request.auth);
+    const auth = requirePermission(request.auth, 'projects:write');
     const { id } = request.params as { id: string };
     const db = await getDb();
     const row = await db.one(

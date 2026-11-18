@@ -90,9 +90,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const logout = useCallback(() => {
+    const token = getToken();
     setToken(null);
     setSession(null);
     queryClient.clear();
+    // Revoke the session server-side. Best effort: the local session is cleared even if
+    // the network call fails, and the token is already removed from storage.
+    if (token) {
+      void fetch('/api/auth/logout', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      }).catch(() => undefined);
+    }
   }, [queryClient]);
 
   const value = useMemo<AuthContextValue>(

@@ -1,5 +1,5 @@
 import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
-import { SignJWT, jwtVerify, createRemoteJWKSet, type JWTPayload } from 'jose';
+import { SignJWT, jwtVerify, type JWTPayload } from 'jose';
 import { env } from '../env.js';
 import { HttpError } from './errors.js';
 
@@ -12,6 +12,8 @@ export interface AuthClaims {
   role: string;
   email: string;
   isInternal: boolean;
+  /** Users.session_version at the time the token was issued. */
+  sessionVersion: number;
 }
 
 export async function hashPassword(password: string): Promise<string> {
@@ -35,6 +37,7 @@ export async function signToken(claims: AuthClaims): Promise<string> {
     role: claims.role,
     email: claims.email,
     internal: claims.isInternal,
+    sv: claims.sessionVersion,
   })
     .setProtectedHeader({ alg: 'HS256' })
     .setSubject(claims.userId)
@@ -45,40 +48,13 @@ export async function signToken(claims: AuthClaims): Promise<string> {
     .sign(secret);
 }
 
-export async function signInviteToken(userId: string, organizationId: string): Promise<string> {
-  return new SignJWT({ org: organizationId, purpose: 'invite' })
-    .setProtectedHeader({ alg: 'HS256' })
-    .setSubject(userId)
-    .setIssuer(ISSUER)
-    .setAudience('catalogos-invite')
-    .setIssuedAt()
-    .setExpirationTime('7d')
-    .sign(secret);
-}
-
-export async function verifyInviteToken(token: string): Promise<{ userId: string; organizationId: string }> {
-  try {
-    const { payload } = await jwtVerify(token, secret, { issuer: ISSUER, audience: 'catalogos-invite' });
-    if (payload.purpose !== 'invite' || typeof payload.sub !== 'string') throw new Error('bad token');
-    return { userId: payload.sub, organizationId: String(payload.org ?? '') };
-  } catch {
-    throw new HttpError(400, 'This invitation link is invalid or has expired');
-  }
-}
-
-const remoteJwks = env.supabaseUrl
-  ? createRemoteJWKSet(new URL(`${env.supabaseUrl}/auth/v1/.well-known/jwks.json`))
-  : null;
-
+/**
+ * Only locally-issued HS256 tokens are accepted. Supabase-issued tokens are refused at
+ * startup (AUTH_MODE=supabase), so there is deliberately no JWKS fallback here: an
+ * access token from another system must never be mistaken for a CatalogOS session.
+ */
 export async function verifyToken(token: string): Promise<Record<string, unknown>> {
   try {
-    if (env.authMode === 'supabase' && remoteJwks) {
-      const { payload } = await jwtVerify(token, remoteJwks, {
-        audience: 'authenticated',
-        issuer: `${env.supabaseUrl}/auth/v1`,
-      });
-      return payload as Record<string, unknown>;
-    }
     const { payload } = await jwtVerify(token, secret, { issuer: ISSUER, audience: 'catalogos-web' });
     return payload as Record<string, unknown>;
   } catch {
@@ -91,12 +67,15 @@ export function claimsFromPayload(payload: JWTPayload | Record<string, unknown>)
   const userId = (p.sub as string) ?? (p.userId as string);
   const org = (p.org as string) ?? (p.organizationId as string) ?? (p.app_metadata as Record<string, unknown>)?.organization_id;
   if (!userId) throw new HttpError(401, 'Session is missing a user id');
+  const rawVersion = Number(p.sv ?? 0);
   return {
     userId,
     organizationId: (org as string) ?? '',
-    role: (p.role as string) ?? 'editor',
+    role: (p.role as string) ?? 'reviewer',
     email: (p.email as string) ?? '',
     isInternal: Boolean(p.internal),
+    // An unparseable version can never match, so treat it as revoked.
+    sessionVersion: Number.isInteger(rawVersion) && rawVersion >= 0 ? rawVersion : -1,
   };
 }
 

@@ -1,7 +1,8 @@
 import type { FastifyInstance } from 'fastify';
 import { validationRuleSchema } from '@catalogos/shared';
 import { getDb } from '../db/index.js';
-import { requireAdmin, requireAuth } from '../lib/context.js';
+import { requireAuth } from '../lib/context.js';
+import { requirePermission } from '../lib/permissions.js';
 import { forbidden, notFound } from '../lib/errors.js';
 import { ATTRIBUTE_DEFINITIONS, DEFAULT_REQUIRED_ATTRIBUTES } from '@catalogos/shared';
 import { ETIM_DATASET_META } from '../services/etim/classify.js';
@@ -34,7 +35,7 @@ export async function registerReferenceRoutes(app: FastifyInstance): Promise<voi
   });
 
   app.post('/api/validation-rules', async (request, reply) => {
-    const auth = requireAdmin(request.auth);
+    const auth = requirePermission(request.auth, 'organization:manage');
     const input = validationRuleSchema.parse(request.body);
     const db = await getDb();
     const row = await db.one(
@@ -60,7 +61,7 @@ export async function registerReferenceRoutes(app: FastifyInstance): Promise<voi
   });
 
   app.patch('/api/validation-rules/:id', async (request) => {
-    const auth = requireAdmin(request.auth);
+    const auth = requirePermission(request.auth, 'organization:manage');
     const { id } = request.params as { id: string };
     const body = request.body as { active?: boolean };
     const db = await getDb();
@@ -76,8 +77,7 @@ export async function registerReferenceRoutes(app: FastifyInstance): Promise<voi
   });
 
   app.get('/api/audit', async (request) => {
-    const auth = requireAuth(request.auth);
-    if (!['owner', 'admin'].includes(auth.role)) throw forbidden('Only owners and administrators can view the audit log');
+    const auth = requirePermission(request.auth, 'organization:manage');
     const { limit } = request.query as { limit?: string };
     const db = await getDb();
     const rows = await db.query(
