@@ -5,7 +5,7 @@ import rateLimit from '@fastify/rate-limit';
 import { ZodError } from 'zod';
 import { env } from './env.js';
 import { getDb, migrate } from './db/index.js';
-import { HttpError } from './lib/errors.js';
+import { HttpError, isRetryableTransactionError } from './lib/errors.js';
 import { claimsFromPayload, verifyToken, type AuthClaims } from './lib/auth.js';
 import { requireAuth } from './lib/context.js';
 import { registerAuthRoutes } from './routes/auth.js';
@@ -138,6 +138,12 @@ export async function buildApp(): Promise<FastifyInstance> {
       return reply.code(400).send({
         error: 'Validation failed',
         details: error.flatten(),
+      });
+    }
+    if (isRetryableTransactionError(error)) {
+      reply.header('Retry-After', '1');
+      return reply.code(503).send({
+        error: 'The request conflicted with another change. Please try again.',
       });
     }
     const status = (error as { statusCode?: number }).statusCode;

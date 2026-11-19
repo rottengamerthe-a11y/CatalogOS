@@ -1,9 +1,12 @@
 import { z } from 'zod';
 import { EXPORT_FORMATS, PRODUCT_STATUSES, ROLES, SEVERITIES } from './types.js';
 
+const boundedEmail = z.string().trim().max(254, 'Email is too long').email();
+const boundedPassword = z.string().max(256, 'Password is too long');
+
 export const registerSchema = z.object({
-  email: z.string().email(),
-  password: z.string().min(8, 'Password must be at least 8 characters'),
+  email: boundedEmail,
+  password: boundedPassword.min(8, 'Password must be at least 8 characters'),
   fullName: z.string().min(2).max(120),
   organizationName: z.string().min(2).max(160),
   industry: z.string().max(120).optional(),
@@ -11,8 +14,8 @@ export const registerSchema = z.object({
 });
 
 export const loginSchema = z.object({
-  email: z.string().email(),
-  password: z.string().min(1),
+  email: boundedEmail,
+  password: boundedPassword.min(1),
 });
 
 export const updateOrganizationSchema = z.object({
@@ -36,12 +39,32 @@ export const updateProjectSchema = z.object({
 });
 
 export const inviteMemberSchema = z.object({
-  email: z.string().email(),
+  email: boundedEmail,
   role: z.enum(ROLES).refine((r) => r !== 'owner', 'An organization can only have one owner'),
 });
 
 export const updateMemberSchema = z.object({
   role: z.enum(ROLES).refine((r) => r !== 'owner', 'Ownership transfer is not supported yet'),
+});
+
+/**
+ * Public invitation acceptance.
+ *
+ * `email` is optional for the historical token-only flow (a new or password-less
+ * account). It is required, and must match the invitation and database account, when
+ * the invitation belongs to an account that already has a password: in that case the
+ * supplied password is verified against the existing hash and is never overwritten.
+ * The token is bounded so unauthenticated callers cannot force unbounded hashing work.
+ */
+export const acceptInviteSchema = z.object({
+  token: z.string().min(1, 'Invitation token is required').max(512, 'Invitation token is too long'),
+  email: boundedEmail.optional(),
+  password: z.string().min(8, 'Password must be at least 8 characters').max(256, 'Password is too long'),
+});
+
+/** Acceptance for an already authenticated, password-holding account. */
+export const acceptInviteAuthenticatedSchema = z.object({
+  token: z.string().min(1, 'Invitation token is required').max(512, 'Invitation token is too long'),
 });
 
 export const productQuerySchema = z.object({

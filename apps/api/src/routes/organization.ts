@@ -1,13 +1,12 @@
 import type { FastifyInstance } from 'fastify';
 import { inviteMemberSchema, updateMemberSchema, updateOrganizationSchema } from '@catalogos/shared';
-import { getDb } from '../db/index.js';
+import { getDb, withTransaction } from '../db/index.js';
 import { requireAuth } from '../lib/context.js';
 import { requirePermission } from '../lib/permissions.js';
-import { conflict, notFound } from '../lib/errors.js';
+import { conflict, isUniqueViolation, notFound } from '../lib/errors.js';
 import { recordAudit } from '../lib/audit.js';
 import { mapOrganization } from '../services/workspace.js';
 import { createInviteToken, hashInviteToken, INVITE_TTL_DAYS } from '../lib/invitations.js';
-import { revokeUserSessions } from '../lib/sessions.js';
 
 export async function registerOrganizationRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/organization', async (request) => {
@@ -77,127 +76,274 @@ export async function registerOrganizationRoutes(app: FastifyInstance): Promise<
     }));
   });
 
+  /**
+   * Creates or replaces an email-keyed invitation.
+   *
+   * No user or membership row is created before acceptance. A repeat invite for the
+   * same organization/email revokes the previous pending token in the same
+   * transaction, so only the newest link can be used.
+   */
   app.post('/api/members/invite', async (request, reply) => {
     const auth = requirePermission(request.auth, 'members:manage');
     const input = inviteMemberSchema.parse(request.body);
-    const db = await getDb();
+    const email = input.email.trim().toLowerCase();
+    const token = createInviteToken();
+    const tokenHash = hashInviteToken(token);
 
-    const sub = await db.one<{ seats: number }>('select seats from subscriptions where organization_id = $1', [
-      auth.organizationId,
-    ]);
-    const count = await db.one<{ n: number }>(
-      'select count(*)::int as n from organization_members where organization_id = $1',
+    let requiresPassword: boolean;
+    try {
+      requiresPassword = await withTransaction(async (tx) => {
+        // Serialises invitation issuance per organization so the seat count and the
+        // one-live-invitation rule cannot be raced by concurrent requests.
+        const org = await tx.one('select id from organizations where id = $1 for update', [auth.organizationId]);
+        if (!org) throw notFound('Organization not found');
+
+        const existing = await tx.one<{ id: string; password_hash: string | null }>(
+          'select id, password_hash from users where lower(email) = $1',
+          [email],
+        );
+        const needsPassword = !existing || existing.password_hash === null;
+
+        if (existing) {
+          const already = await tx.one(
+            'select id from organization_members where organization_id = $1 and user_id = $2',
+            [auth.organizationId, existing.id],
+          );
+          if (already) throw conflict('This person is already a member of the workspace');
+        }
+
+        const sub = await tx.one<{ seats: number }>(
+          'select seats from subscriptions where organization_id = $1',
+          [auth.organizationId],
+        );
+        // Fail closed: a missing subscription must never silently disable the seat
+        // cap. Seat/subscription mutations must acquire the same organization lock.
+        if (!sub) {
+          throw conflict('This workspace has no active subscription, so seats cannot be allocated.');
+        }
+        // Active members and other live pending invitations consume seats. The
+        // invitation for this email is about to be replaced, so exclude it.
+        const usage = await tx.one<{ n: number }>(
+          `select count(*)::int as n from (
+             select 1 from organization_members where organization_id = $1
+             union all
+             select 1 from invitations
+              where organization_id = $1
+                and accepted_at is null
+                and revoked_at is null
+                and expires_at > now()
+                and lower(email) <> $2
+           ) seats`,
+          [auth.organizationId, email],
+        );
+        if (usage && usage.n >= sub.seats) {
+          throw conflict(`Your plan includes ${sub.seats} seats. Remove a member or upgrade your plan.`);
+        }
+
+        // Resend semantics: revoke the previous live token before issuing a new one.
+        await tx.query(
+          `update invitations set revoked_at = now()
+            where organization_id = $1
+              and lower(email) = $2
+              and accepted_at is null
+              and revoked_at is null`,
+          [auth.organizationId, email],
+        );
+
+        // Email-keyed invitation. user_id is recorded for an existing account only
+        // as history; it is never used to create a row before acceptance.
+        const invitation = await tx.one<{ id: string }>(
+          `insert into invitations (organization_id, user_id, email, role, token_hash, expires_at, created_by)
+           values ($1, $2, $3, $4, $5, now() + ($6::text || ' days')::interval, $7)
+           returning id`,
+          [auth.organizationId, existing?.id ?? null, email, input.role, tokenHash, INVITE_TTL_DAYS, auth.userId],
+        );
+        if (!invitation) throw new Error('Could not create the invitation');
+
+        await recordAudit(
+          request,
+          {
+            organizationId: auth.organizationId,
+            actorId: auth.userId,
+            action: 'member.invited',
+            entityType: 'invitation',
+            entityId: invitation.id,
+            metadata: { email, role: input.role, requiresPassword: needsPassword },
+          },
+          tx,
+        );
+
+        return needsPassword;
+      });
+    } catch (error) {
+      // A concurrent duplicate that slips past the organization lock is still a
+      // clean conflict, never a raw database error.
+      if (isUniqueViolation(error)) throw conflict('An invitation for this email is already pending');
+      throw error;
+    }
+
+    // The raw token is returned exactly once, for out-of-band delivery. It is never
+    // stored or logged; the database only keeps its SHA-256 hash.
+    return reply.code(201).send({ email, role: input.role, requiresPassword, inviteToken: token });
+  });
+
+  /** Pending invitations for the current organization (never exposes token hashes). */
+  app.get('/api/invitations', async (request) => {
+    const auth = requirePermission(request.auth, 'members:manage');
+    const db = await getDb();
+    const rows = await db.query(
+      `select id, email, role, expires_at, created_at
+         from invitations
+        where organization_id = $1
+          and accepted_at is null
+          and revoked_at is null
+          and expires_at > now()
+        order by created_at desc`,
       [auth.organizationId],
     );
-    if (sub && count && count.n >= sub.seats) {
-      throw conflict(`Your plan includes ${sub.seats} seats. Remove a member or upgrade your plan.`);
-    }
+    return rows.map((r) => ({
+      id: r.id as string,
+      email: r.email as string,
+      role: r.role as string,
+      expiresAt: new Date(r.expires_at as string).toISOString(),
+      createdAt: new Date(r.created_at as string).toISOString(),
+    }));
+  });
 
-    const existing = await db.one<{ id: string; full_name: string }>(
-      'select id, full_name from users where lower(email) = lower($1)',
-      [input.email],
-    );
+  /** Revokes one pending invitation without deleting its history. */
+  app.delete('/api/invitations/:id', async (request) => {
+    const auth = requirePermission(request.auth, 'members:manage');
+    const { id } = request.params as { id: string };
 
-    let userId = existing?.id;
-    let requiresPassword = false;
-    if (!userId) {
-      const created = await db.one<{ id: string }>(
-        `insert into users (email, full_name, password_hash) values (lower($1), $2, null) returning id`,
-        [input.email, input.email.split('@')[0]],
+    await withTransaction(async (tx) => {
+      // Organization → user → invitation. The audit insert below takes an implicit
+      // FK key-share lock on the organization and actor user; acquiring both before
+      // touching the invitation prevents a deadlock with acceptance or issuance,
+      // which hold the organization lock first.
+      const org = await tx.one('select id from organizations where id = $1 for update', [auth.organizationId]);
+      if (!org) throw notFound('Organization not found');
+      await tx.one('select id from users where id = $1 for key share', [auth.userId]);
+
+      const revoked = await tx.one<{ email: string; role: string }>(
+        `update invitations set revoked_at = now()
+          where id = $1
+            and organization_id = $2
+            and accepted_at is null
+            and revoked_at is null
+          returning email, role`,
+        [id, auth.organizationId],
       );
-      userId = created!.id;
-      requiresPassword = true;
-    }
-
-    const already = await db.one('select id from organization_members where organization_id = $1 and user_id = $2', [
-      auth.organizationId,
-      userId,
-    ]);
-    if (already) throw conflict('This person is already a member of the workspace');
-
-    await db.query('insert into organization_members (organization_id, user_id, role) values ($1, $2, $3)', [
-      auth.organizationId,
-      userId,
-      input.role,
-    ]);
-
-    // Only a newly created, password-less account receives an invitation token. An
-    // existing account already has credentials and must sign in; it is never handed a
-    // token that could reset its password.
-    let inviteToken: string | null = null;
-    if (requiresPassword) {
-      const token = createInviteToken();
-      await db.query(
-        `update invitations set accepted_at = now()
-          where organization_id = $1 and user_id = $2 and accepted_at is null`,
-        [auth.organizationId, userId],
+      if (!revoked) throw notFound('Invitation not found');
+      await recordAudit(
+        request,
+        {
+          organizationId: auth.organizationId,
+          actorId: auth.userId,
+          action: 'invitation.revoked',
+          entityType: 'invitation',
+          entityId: id,
+          metadata: { email: revoked.email, role: revoked.role },
+        },
+        tx,
       );
-      await db.query(
-        `insert into invitations (organization_id, user_id, email, role, token_hash, expires_at, created_by)
-         values ($1, $2, lower($3), $4, $5, now() + ($6::text || ' days')::interval, $7)`,
-        [auth.organizationId, userId, input.email, input.role, hashInviteToken(token), INVITE_TTL_DAYS, auth.userId],
-      );
-      inviteToken = token;
-    }
-
-    await recordAudit(request, {
-      organizationId: auth.organizationId,
-      actorId: auth.userId,
-      action: 'member.invited',
-      entityType: 'member',
-      entityId: userId,
-      metadata: { email: input.email, role: input.role, invitationIssued: requiresPassword },
     });
 
-    return reply.code(201).send({ email: input.email, role: input.role, requiresPassword, inviteToken });
+    return { ok: true };
   });
 
   app.patch('/api/members/:id', async (request) => {
     const auth = requirePermission(request.auth, 'members:manage');
     const { id } = request.params as { id: string };
     const input = updateMemberSchema.parse(request.body);
-    const db = await getDb();
-    const member = await db.one<{ role: string; user_id: string }>(
-      'select role, user_id from organization_members where id = $1 and organization_id = $2',
-      [id, auth.organizationId],
-    );
-    if (!member) throw notFound('Member not found');
-    if (member.role === 'owner') throw conflict('The owner role cannot be changed here');
-    await db.query('update organization_members set role = $1 where id = $2', [input.role, id]);
-    // Invalidate every token issued with the previous role.
-    await revokeUserSessions(member.user_id);
-    await recordAudit(request, {
-      organizationId: auth.organizationId,
-      actorId: auth.userId,
-      action: 'member.role_changed',
-      entityType: 'member',
-      entityId: member.user_id,
-      metadata: { from: member.role, to: input.role },
+
+    await withTransaction(async (tx) => {
+      // Consistent lock order with acceptance: organization, user, membership,
+      // invitation. This prevents deadlocks between member management and a
+      // concurrent invitation acceptance.
+      await tx.one('select id from organizations where id = $1 for update', [auth.organizationId]);
+      const member = await tx.one<{ role: string; user_id: string }>(
+        'select role, user_id from organization_members where id = $1 and organization_id = $2',
+        [id, auth.organizationId],
+      );
+      if (!member) throw notFound('Member not found');
+      if (member.role === 'owner') throw conflict('The owner role cannot be changed here');
+
+      await tx.one('select id from users where id = $1 for update', [member.user_id]);
+      const locked = await tx.one(
+        'select id from organization_members where id = $1 and organization_id = $2 for update',
+        [id, auth.organizationId],
+      );
+      if (!locked) throw notFound('Member not found');
+
+      await tx.query('update organization_members set role = $1 where id = $2', [input.role, id]);
+      // Invalidate every token issued with the previous role.
+      await tx.query('update users set session_version = session_version + 1 where id = $1', [member.user_id]);
+      await recordAudit(
+        request,
+        {
+          organizationId: auth.organizationId,
+          actorId: auth.userId,
+          action: 'member.role_changed',
+          entityType: 'member',
+          entityId: member.user_id,
+          metadata: { from: member.role, to: input.role },
+        },
+        tx,
+      );
     });
+
     return { ok: true };
   });
 
   app.delete('/api/members/:id', async (request) => {
     const auth = requirePermission(request.auth, 'members:manage');
     const { id } = request.params as { id: string };
-    const db = await getDb();
-    const member = await db.one<{ role: string; user_id: string }>(
-      'select role, user_id from organization_members where id = $1 and organization_id = $2',
-      [id, auth.organizationId],
-    );
-    if (!member) throw notFound('Member not found');
-    if (member.role === 'owner') throw conflict('The workspace owner cannot be removed');
-    await db.query('delete from organization_members where id = $1', [id]);
-    // Belt and braces: the membership is gone (fail closed), and old tokens are revoked
-    // so a later re-invite cannot revive a previously issued session.
-    await revokeUserSessions(member.user_id);
-    await recordAudit(request, {
-      organizationId: auth.organizationId,
-      actorId: auth.userId,
-      action: 'member.removed',
-      entityType: 'member',
-      entityId: member.user_id,
+
+    await withTransaction(async (tx) => {
+      // Same lock order as acceptance (organization, user, membership, invitation).
+      await tx.one('select id from organizations where id = $1 for update', [auth.organizationId]);
+      const member = await tx.one<{ role: string; user_id: string; email: string }>(
+        `select m.role, m.user_id, u.email
+           from organization_members m join users u on u.id = m.user_id
+          where m.id = $1 and m.organization_id = $2`,
+        [id, auth.organizationId],
+      );
+      if (!member) throw notFound('Member not found');
+      if (member.role === 'owner') throw conflict('The workspace owner cannot be removed');
+
+      await tx.one('select id from users where id = $1 for update', [member.user_id]);
+      const locked = await tx.one(
+        'select id from organization_members where id = $1 and organization_id = $2 for update',
+        [id, auth.organizationId],
+      );
+      if (!locked) throw notFound('Member not found');
+
+      await tx.query('delete from organization_members where id = $1', [id]);
+      // Belt and braces: the membership is gone (fail closed), and old tokens are
+      // revoked so a later re-invite cannot revive a previously issued session.
+      await tx.query('update users set session_version = session_version + 1 where id = $1', [member.user_id]);
+      // A removed member must not be revived by an invitation already in flight.
+      await tx.query(
+        `update invitations set revoked_at = now()
+          where organization_id = $1
+            and lower(email) = lower($2)
+            and accepted_at is null
+            and revoked_at is null`,
+        [auth.organizationId, member.email],
+      );
+      await recordAudit(
+        request,
+        {
+          organizationId: auth.organizationId,
+          actorId: auth.userId,
+          action: 'member.removed',
+          entityType: 'member',
+          entityId: member.user_id,
+        },
+        tx,
+      );
     });
+
     return { ok: true };
   });
 

@@ -3,7 +3,7 @@ import { getDb } from '../db/index.js';
 import { signToken, slugify } from '../lib/auth.js';
 import { HttpError } from '../lib/errors.js';
 
-interface UserRow {
+export interface SessionUserRow {
   id: string;
   email: string;
   full_name: string;
@@ -12,7 +12,7 @@ interface UserRow {
   created_at: string;
 }
 
-export function mapUser(row: UserRow): User {
+export function mapUser(row: SessionUserRow): User {
   return {
     id: row.id,
     email: row.email,
@@ -40,7 +40,7 @@ export function mapOrganization(row: Record<string, unknown>): Organization {
 
 export async function getSession(userId: string, organizationId: string): Promise<Session> {
   const db = await getDb();
-  const user = await db.one<UserRow>(
+  const user = await db.one<SessionUserRow>(
     'select id, email, full_name, is_internal, session_version, created_at from users where id = $1',
     [userId],
   );
@@ -53,20 +53,33 @@ export async function getSession(userId: string, organizationId: string): Promis
   );
   if (!membership) throw new HttpError(403, 'You are not a member of this organization');
 
+  return issueSession({ user, organization: org, role: membership.role });
+}
+
+/**
+ * Builds a session from rows that were already validated. Keeping signing separate
+ * from the transaction lets acceptance assemble its session from the committed
+ * transaction result instead of re-reading the database after commit.
+ */
+export async function issueSession(input: {
+  user: SessionUserRow;
+  organization: Record<string, unknown>;
+  role: Role;
+}): Promise<Session> {
   const token = await signToken({
-    userId,
-    organizationId,
-    role: membership.role,
-    email: user.email,
-    isInternal: user.is_internal,
-    sessionVersion: Number(user.session_version ?? 0),
+    userId: input.user.id,
+    organizationId: input.organization.id as string,
+    role: input.role,
+    email: input.user.email,
+    isInternal: input.user.is_internal,
+    sessionVersion: Number(input.user.session_version ?? 0),
   });
 
   return {
     token,
-    user: mapUser(user),
-    organization: mapOrganization(org),
-    role: membership.role,
+    user: mapUser(input.user),
+    organization: mapOrganization(input.organization),
+    role: input.role,
   };
 }
 
@@ -106,7 +119,7 @@ export async function createWorkspace(input: {
   );
   if (!org) throw new HttpError(500, 'Could not create the workspace');
 
-  const user = await db.one<UserRow>(
+  const user = await db.one<SessionUserRow>(
     `insert into users (email, full_name, password_hash, is_internal)
      values (lower($1), $2, $3, $4) returning id, email, full_name, is_internal, created_at`,
     [input.email, input.fullName, input.passwordHash, input.isInternal ?? false],
