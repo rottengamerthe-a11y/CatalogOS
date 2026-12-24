@@ -6,6 +6,7 @@ process.env.STORAGE_DRIVER = 'local';
 
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import ExcelJS from 'exceljs';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -13,7 +14,7 @@ import { buildApp } from '../app.js';
 import { getDb, migrate } from '../db/index.js';
 import { startWorker, stopWorker } from '../services/worker.js';
 
-const SOURCE_PDF_PATH = 'D:\\DCatalogOS-source-candidates\\F01364EN06_DPX3_250TM.pdf';
+const SOURCE_PDF_PATH = fileURLToPath(new URL('./fixtures/F01364EN06_DPX3_250TM.pdf', import.meta.url));
 const EXPECTED_PDF_SHA256 = 'aea95f2c74c42e5fcacdfaca935d5454dcda69ce94200d612c5a268596441334';
 
 function buildPdfMultipart(filename: string, data: Buffer): { payload: Buffer; contentType: string } {
