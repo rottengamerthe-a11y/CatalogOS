@@ -150,6 +150,8 @@ export async function createDefaultTemplates(organizationId: string): Promise<vo
   const standard = [
     { column: 'SKU', source: 'field', attributeKey: 'sku' },
     { column: 'Product name', source: 'field', attributeKey: 'name' },
+    { column: 'Product family', source: 'field', attributeKey: 'product_family' },
+    { column: 'Name resolution status', source: 'field', attributeKey: 'name_resolution_status' },
     { column: 'Description', source: 'field', attributeKey: 'description' },
     { column: 'Brand', source: 'field', attributeKey: 'brand' },
     { column: 'Category', source: 'field', attributeKey: 'category' },

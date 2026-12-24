@@ -1,4 +1,4 @@
-import { createHmac, randomUUID } from 'node:crypto';
+import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { env, ensureDataDir } from '../env.js';
@@ -22,8 +22,15 @@ class LocalStorage implements StorageDriver {
     this.base = path.join(env.dataDir, 'storage');
   }
   private resolve(key: string): string {
-    const full = path.resolve(this.base, key);
-    if (!full.startsWith(path.resolve(this.base))) throw new HttpError(400, 'Invalid storage key');
+    const base = path.resolve(this.base);
+    const full = path.resolve(base, key);
+    const relative = path.relative(base, full);
+    // A key must stay strictly below the storage root. `path.relative` is used
+    // instead of a prefix check so sibling directories such as `storage-evil`
+    // can never be reached.
+    if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) {
+      throw new HttpError(400, 'Invalid storage key');
+    }
     return full;
   }
   async put(key: string, data: Buffer): Promise<void> {
@@ -55,20 +62,46 @@ export function signStorageToken(key: string, fileName: string, ttlSeconds = 60 
 }
 
 export function verifyStorageToken(token: string): { key: string; fileName: string; exp: number } {
-  const [payload, sig] = token.split('.');
+  const parts = token.split('.');
+  // Exactly two base64url segments: an extra separator is malformed, not a valid
+  // payload whose signature happens to contain a dot.
+  if (parts.length !== 2) throw new HttpError(401, 'Invalid download token');
+  const [payload, sig] = parts as [string, string];
   if (!payload || !sig) throw new HttpError(401, 'Invalid download token');
+  // A SHA-256 HMAC encoded with base64url is always 43 characters.
+  if (!/^[A-Za-z0-9_-]{43}$/.test(sig)) throw new HttpError(401, 'Invalid download token');
+
   const expected = createHmac('sha256', env.authSecret).update(payload).digest('base64url');
-  if (expected !== sig) throw new HttpError(401, 'Invalid download token');
-  const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString()) as {
-    key: string;
-    fileName: string;
-    exp: number;
-  };
-  if (parsed.exp < Math.floor(Date.now() / 1000)) throw new HttpError(410, 'Download link has expired');
-  return parsed;
+  // Compare the canonical base64url encodings in constant time. Comparing decoded
+  // bytes would accept a tampered string whose only changed bits are base64 padding.
+  const expectedBytes = Buffer.from(expected, 'ascii');
+  const providedBytes = Buffer.from(sig, 'ascii');
+  if (providedBytes.length !== expectedBytes.length || !timingSafeEqual(providedBytes, expectedBytes)) {
+    throw new HttpError(401, 'Invalid download token');
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+  } catch {
+    throw new HttpError(401, 'Invalid download token');
+  }
+  if (
+    typeof parsed !== 'object' ||
+    parsed === null ||
+    typeof (parsed as { key?: unknown }).key !== 'string' ||
+    typeof (parsed as { fileName?: unknown }).fileName !== 'string' ||
+    typeof (parsed as { exp?: unknown }).exp !== 'number' ||
+    !Number.isFinite((parsed as { exp: number }).exp)
+  ) {
+    throw new HttpError(401, 'Invalid download token');
+  }
+  const { key, fileName, exp } = parsed as { key: string; fileName: string; exp: number };
+  if (exp < Math.floor(Date.now() / 1000)) throw new HttpError(410, 'Download link has expired');
+  return { key, fileName, exp };
 }
 
-class SupabaseStorage implements StorageDriver {
+export class SupabaseStorage implements StorageDriver {
   readonly kind = 'supabase' as const;
   private readonly baseUrl: string;
   private readonly bucket: string;
@@ -90,7 +123,7 @@ class SupabaseStorage implements StorageDriver {
       headers: this.headers({ 'Content-Type': contentType, 'x-upsert': 'true' }),
       body: new Uint8Array(data),
     });
-    if (!res.ok) throw new HttpError(502, `Storage upload failed: ${await res.text()}`);
+    if (!res.ok) throw new HttpError(502, `Storage upload failed (status ${res.status})`);
   }
   async get(key: string): Promise<Buffer> {
     const res = await fetch(`${this.baseUrl}/object/${this.bucket}/${key}`, { headers: this.headers() });
@@ -106,7 +139,7 @@ class SupabaseStorage implements StorageDriver {
       headers: this.headers({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ expiresIn: expiresInSeconds }),
     });
-    if (!res.ok) throw new HttpError(502, `Could not sign download URL: ${await res.text()}`);
+    if (!res.ok) throw new HttpError(502, `Could not create a download URL (status ${res.status})`);
     const body = (await res.json()) as { signedURL: string };
     return `${env.supabaseUrl}${body.signedURL}`;
   }

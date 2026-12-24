@@ -5,7 +5,7 @@ import { requireAuth } from '../lib/context.js';
 import { requirePermission } from '../lib/permissions.js';
 import { badRequest, notFound } from '../lib/errors.js';
 import { getStorage } from '../storage/index.js';
-import { runExport } from '../services/export.js';
+import { runExport, validateExportMapping } from '../services/export.js';
 import { recordAudit } from '../lib/audit.js';
 
 function mapExport(row: Record<string, unknown>) {
@@ -53,6 +53,7 @@ export async function registerExportRoutes(app: FastifyInstance): Promise<void> 
   app.post('/api/export-templates', async (request, reply) => {
     const auth = requirePermission(request.auth, 'exports:write');
     const input = createTemplateSchema.parse(request.body);
+    await validateExportMapping(auth.organizationId, input.mapping);
     const db = await getDb();
     if (input.isDefault) {
       await db.query('update export_templates set is_default = false where organization_id = $1', [auth.organizationId]);
@@ -137,6 +138,7 @@ export async function registerExportRoutes(app: FastifyInstance): Promise<void> 
       ]);
       if (!template) throw badRequest('The selected export template does not exist');
     }
+    if (input.mapping) await validateExportMapping(auth.organizationId, input.mapping);
 
     const result = await runExport({
       organizationId: auth.organizationId,

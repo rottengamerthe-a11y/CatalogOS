@@ -1,16 +1,28 @@
 import type {
+  AttributeTemplate,
   AuditLogEntry,
   CatalogueProject,
+  CategoryAttributeRecord,
+  CategoryAttributeType,
+  CategoryScheme,
+  CategoryTreeNode,
   ClassificationMapping,
   DashboardMetrics,
+  DataQualitySummary,
+  EvidenceStatus,
+  EvidenceSummary,
   ExportJob,
   ExportError,
   ExportTemplate,
+  ExtractionMethod,
   IngestionJob,
+  MergeCandidate,
   OnboardingTask,
   Organization,
   Product,
   ProductAttribute,
+  ProductCategory,
+  ProductMergeResult,
   ProductSource,
   Role,
   Session,
@@ -22,18 +34,30 @@ import type {
 } from '@catalogos/shared';
 
 export type {
+  AttributeTemplate,
   AuditLogEntry,
   CatalogueProject,
+  CategoryAttributeRecord,
+  CategoryAttributeType,
+  CategoryScheme,
+  CategoryTreeNode,
   ClassificationMapping,
   DashboardMetrics,
+  DataQualitySummary,
+  EvidenceStatus,
+  EvidenceSummary,
   ExportJob,
   ExportError,
   ExportTemplate,
+  ExtractionMethod,
   IngestionJob,
+  MergeCandidate,
   OnboardingTask,
   Organization,
   Product,
   ProductAttribute,
+  ProductCategory,
+  ProductMergeResult,
   ProductSource,
   Role,
   Session,
@@ -44,12 +68,34 @@ export type {
   ValidationIssue,
 };
 
+export interface CategoryTreeResponse {
+  items: CategoryTreeNode[];
+}
+
+export interface CategoryAttributesResponse {
+  items: CategoryAttributeRecord[];
+}
+
+export interface AttributeTemplatesResponse {
+  items: AttributeTemplate[];
+}
+
+export interface DuplicateCandidatesResponse {
+  items: MergeCandidate[];
+}
+
+export interface ApplyTemplateResponse {
+  applied: number;
+  skipped: number;
+}
+
 export interface ProductListResponse {
   items: Product[];
   total: number;
   page: number;
   pageSize: number;
   categories: string[];
+  productFamilies?: string[];
 }
 
 export interface ProductDetailResponse extends Product {
@@ -62,6 +108,7 @@ export interface ProductDetailResponse extends Product {
   classification: ClassificationMapping | null;
   history: AuditLogEntry[];
   missingRequired: string[];
+  duplicateCandidates: { id: string; sku: string; name: string; brand: string | null }[];
   allowedAttributes: { key: string; label: string; group: string; unit: string | null; dataType: string }[];
 }
 
@@ -77,6 +124,8 @@ export interface QueueIssue extends ValidationIssue {
 export interface ValidationSummaryResponse {
   issues: { severity: Severity; rule_code: string; n: number }[];
   recentJobs: IngestionJob[];
+  products: { total: number; needs_review: number; approved: number; potential_duplicates: number };
+  evidence: { verified: number; unverified: number; conflict: number; approved: number; rejected: number };
 }
 
 export interface IssuesResponse {
@@ -146,4 +195,21 @@ export interface MemberRecord {
   email: string;
   fullName: string;
   createdAt: string;
+}
+
+/** A live pending invitation returned by `GET /api/invitations`. */
+export interface PendingInvitation {
+  id: string;
+  email: string;
+  role: Role;
+  expiresAt: string;
+  createdAt: string;
+}
+
+/** Response from `POST /api/members/invite`; the raw token is returned once. */
+export interface InviteMemberResponse {
+  email: string;
+  role: Role;
+  requiresPassword: boolean;
+  inviteToken: string;
 }

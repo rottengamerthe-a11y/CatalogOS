@@ -1,6 +1,11 @@
 import { existsSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
-import { assertEnvironment, DEV_AUTH_SECRET } from './lib/env-validation.js';
+import {
+  assertEnvironment,
+  DEFAULT_DB_CONNECTION_TIMEOUT_MS,
+  DEV_AUTH_SECRET,
+  parseDbConnectionTimeoutMs,
+} from './lib/env-validation.js';
 
 /**
  * Load `.env` from the workspace directory first, then from the repository root.
@@ -16,12 +21,14 @@ for (const candidate of [path.join(process.cwd(), '.env'), path.resolve(process.
   }
 }
 
-const bool = (v: string | undefined, fallback = false) =>
-  v == null ? fallback : ['1', 'true', 'yes', 'on'].includes(v.toLowerCase());
-
-const num = (v: string | undefined, fallback: number) => {
-  const n = Number(v);
+const num = (v: string | undefined, fallback: number) => {  const n = Number(v);
   return Number.isFinite(n) && n > 0 ? n : fallback;
+};
+
+const int = (v: string | undefined, fallback: number, min: number, max: number) => {
+  const n = Math.trunc(Number(v));
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, n));
 };
 
 const root = path.resolve(process.cwd());
@@ -33,11 +40,15 @@ const nodeEnv = process.env.NODE_ENV?.trim() ?? '';
 const configuredSecret = process.env.AUTH_SECRET?.trim() ?? '';
 const developmentOrTest = nodeEnv === 'development' || nodeEnv === 'test';
 
+const rawDbConnectionTimeoutMs = process.env.DB_CONNECTION_TIMEOUT_MS?.trim() ?? null;
+
 export const env = {
   nodeEnv,
   port: num(process.env.PORT, 4000),
-  webOrigin: process.env.WEB_ORIGIN ?? 'http://localhost:5173',
+  webOrigin: (process.env.WEB_ORIGIN ?? 'http://localhost:5173').trim().replace(/\/+$/, ''),
   databaseUrl: process.env.DATABASE_URL?.trim() || null,
+  dbConnectionTimeoutMs: rawDbConnectionTimeoutMs,
+  dbConnectionTimeoutMsValue: parseDbConnectionTimeoutMs(rawDbConnectionTimeoutMs) ?? DEFAULT_DB_CONNECTION_TIMEOUT_MS,
   /** Directory for the embedded Postgres (PGlite) used when DATABASE_URL is absent. */
   dataDir: process.env.CATALOGOS_DATA_DIR
     ? path.resolve(process.env.CATALOGOS_DATA_DIR)
@@ -52,7 +63,9 @@ export const env = {
   storageDriver: (process.env.STORAGE_DRIVER ?? 'local') as 'local' | 'supabase',
   storageBucket: process.env.SUPABASE_STORAGE_BUCKET ?? 'catalogue-files',
   maxUploadMb: num(process.env.MAX_UPLOAD_MB, 50),
-  allowedExtensions: (process.env.ALLOWED_EXTENSIONS ?? 'xlsx,xls,csv,pdf,zip')
+  // Phase 3A accepts manufacturer documents only. ZIP archives are no longer
+  // treated as a document format.
+  allowedExtensions: (process.env.ALLOWED_EXTENSIONS ?? 'xlsx,xls,csv,pdf')
     .split(',')
     .map((e) => e.trim().toLowerCase())
     .filter(Boolean),
@@ -62,7 +75,22 @@ export const env = {
   openaiBaseUrl: process.env.OPENAI_BASE_URL ?? 'https://api.openai.com/v1',
   anthropicApiKey: process.env.ANTHROPIC_API_KEY ?? null,
   anthropicBaseUrl: process.env.ANTHROPIC_BASE_URL ?? 'https://api.anthropic.com',
-  seedOnEmpty: bool(process.env.SEED_ON_EMPTY, true),
+  /** Hard bounds for the optional model-assisted fallback. */
+  aiTimeoutMs: int(process.env.AI_TIMEOUT_MS, 30_000, 1_000, 120_000),
+  aiMaxRetries: int(process.env.AI_MAX_RETRIES, 2, 0, 5),
+  aiMaxInputChars: int(process.env.AI_MAX_INPUT_CHARS, 24_000, 1_000, 200_000),
+  aiMaxOutputTokens: int(process.env.AI_MAX_OUTPUT_TOKENS, 4_096, 256, 16_384),
+  aiMaxProducts: int(process.env.AI_MAX_PRODUCTS, 50, 1, 200),
+  aiRetryDelayMs: int(process.env.AI_RETRY_DELAY_MS, 250, 0, 5_000),
+  pdfEntityAssemblyMode: (() => {
+    const raw = (process.env.PDF_ENTITY_ASSEMBLY_MODE ?? 'enabled').trim().toLowerCase();
+    if (raw === 'legacy') return 'legacy';
+    if (raw === 'shadow') return 'shadow';
+    return 'enabled';
+  })() as 'legacy' | 'shadow' | 'enabled',
+  persistenceBatchSize: int(process.env.PERSISTENCE_BATCH_SIZE, 200, 1, 1_000),
+  workerMaxRecoveryAttempts: int(process.env.WORKER_MAX_RECOVERY_ATTEMPTS, 3, 1, 20),
+  workerMaxManualRetries: int(process.env.WORKER_MAX_MANUAL_RETRIES, 5, 1, 50),
   rateLimitPerMinute: num(process.env.RATE_LIMIT_PER_MINUTE, 300),
 };
 

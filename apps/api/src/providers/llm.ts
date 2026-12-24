@@ -1,174 +1,337 @@
-import { ATTRIBUTE_BY_KEY, type AttributeGroup } from '@catalogos/shared';
 import { env } from '../env.js';
-import type { ExtractedField, ExtractedProduct } from '../services/extract/types.js';
-
-export interface LlmExtractionRequest {
-  text: string;
-  fileName: string;
-}
+import type { LlmUsageSnapshot } from '../services/extract/types.js';
 
 /**
- * Interchangeable model-provider layer. Deterministic extraction is always attempted first;
- * a provider is only asked to interpret document structure the deterministic path cannot.
- * Providers are instructed to omit unknown values — the schema has no field for guesses.
+ * Transport-only model provider abstraction.
+ *
+ * The extraction prompt, JSON validation and evidence checks live in the extraction
+ * service. A provider only sends a system/user message and returns text plus token
+ * usage. That keeps vendor quirks out of the ingestion pipeline and lets tests inject
+ * a fake provider without mocking HTTP.
  */
+
+export type ProviderErrorCode =
+  | 'timeout'
+  | 'rate_limited'
+  | 'unauthorized'
+  | 'unavailable'
+  | 'invalid_response'
+  | 'invalid_request'
+  | 'not_configured'
+  | 'unknown';
+
+export class ProviderError extends Error {
+  readonly code: ProviderErrorCode;
+  readonly retryable: boolean;
+  usage?: LlmUsageSnapshot;
+
+  constructor(code: ProviderErrorCode, retryable: boolean, message = safeProviderMessage(code)) {
+    super(message);
+    this.name = 'ProviderError';
+    this.code = code;
+    this.retryable = retryable;
+  }
+}
+
+/** Stable, user-safe provider messages. Response bodies and credentials never appear. */
+export function safeProviderMessage(code: ProviderErrorCode): string {
+  switch (code) {
+    case 'timeout':
+      return 'The AI provider did not respond before the timeout';
+    case 'rate_limited':
+      return 'The AI provider is rate limiting requests';
+    case 'unauthorized':
+      return 'The AI provider rejected the configured credentials';
+    case 'unavailable':
+      return 'The AI provider is currently unavailable';
+    case 'invalid_response':
+      return 'The AI provider returned an invalid response';
+    case 'invalid_request':
+      return 'The AI provider rejected the extraction request';
+    case 'not_configured':
+      return 'No AI provider is configured';
+    default:
+      return 'The AI provider request failed';
+  }
+}
+
+export interface LlmCompletionRequest {
+  system: string;
+  user: string;
+}
+
+export interface LlmCompletionResult {
+  text: string;
+  usage: LlmUsageSnapshot;
+}
+
 export interface ModelProvider {
   readonly name: string;
+  readonly model: string;
   available(): boolean;
-  extractProducts(request: LlmExtractionRequest): Promise<{ products: ExtractedProduct[]; warnings: string[] }>;
+  complete(request: LlmCompletionRequest): Promise<LlmCompletionResult>;
 }
 
-const SYSTEM_PROMPT = `You extract product data from manufacturer catalogue documents for an electrical-components PIM.
-Rules:
-- Only extract values that appear verbatim in the document. Never infer or invent a technical value.
-- If a field is not stated, omit it entirely. Do not use placeholders like "N/A" or "unknown".
-- Keep manufacturer terminology in "rawValue"; put a normalised value in "value".
-- Return at most 50 products.
-Respond with JSON only: {"products":[{"sku":"","name":"","description":"","brand":"","category":"","page":1,"attributes":[{"key":"voltage","value":"230","unit":"V","rawValue":"230 V","confidence":0.9}]}]}
-Allowed attribute keys: ${Object.keys(ATTRIBUTE_BY_KEY).join(', ')}`;
-
-interface LlmProduct {
-  sku?: string;
-  name?: string;
-  description?: string;
-  brand?: string;
-  category?: string;
-  page?: number;
-  attributes?: { key?: string; value?: string; unit?: string; rawValue?: string; confidence?: number }[];
+export interface ProviderOptions {
+  apiKey?: string | null;
+  baseUrl?: string;
+  model?: string;
+  timeoutMs?: number;
+  maxRetries?: number;
+  maxOutputTokens?: number;
+  retryDelayMs?: number;
 }
 
-function parseJson(text: string): unknown {
-  const trimmed = text.trim().replace(/^```(?:json)?/i, '').replace(/```$/, '').trim();
-  try {
-    return JSON.parse(trimmed);
-  } catch {
-    const start = trimmed.indexOf('{');
-    const end = trimmed.lastIndexOf('}');
-    if (start >= 0 && end > start) {
-      try {
-        return JSON.parse(trimmed.slice(start, end + 1));
-      } catch {
-        return null;
-      }
-    }
-    return null;
-  }
+interface TransportOptions {
+  timeoutMs: number;
+  maxRetries: number;
+  retryDelayMs: number;
 }
 
-function toExtractedProducts(raw: unknown, warnings: string[]): ExtractedProduct[] {
-  const body = raw as { products?: LlmProduct[] } | null;
-  if (!body || !Array.isArray(body.products)) return [];
-  const products: ExtractedProduct[] = [];
-  for (const item of body.products.slice(0, 50)) {
-    if (!item || typeof item !== 'object') continue;
-    const page = typeof item.page === 'number' ? item.page : undefined;
-    const fields: ExtractedField[] = [];
-    for (const attr of item.attributes ?? []) {
-      if (!attr?.key || !attr.value) continue;
-      const def = ATTRIBUTE_BY_KEY[attr.key];
-      if (!def) {
-        warnings.push(`Model returned an unknown attribute key "${attr.key}" which was discarded`);
+interface TransportResult {
+  body: unknown;
+  requests: number;
+  retries: number;
+  latencyMs: number;
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function retryDelay(attempt: number, base: number): number {
+  // Bounded exponential backoff. The cap keeps a worker slot from sleeping for long.
+  return Math.min(5_000, base * 2 ** attempt);
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+}
+
+async function postJson(
+  url: string,
+  init: RequestInit,
+  provider: string,
+  model: string,
+  options: TransportOptions,
+): Promise<TransportResult> {
+  const started = Date.now();
+  let requests = 0;
+  let retries = 0;
+  let lastError: ProviderError | null = null;
+
+  for (let attempt = 0; attempt <= options.maxRetries; attempt++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), options.timeoutMs);
+    requests++;
+    try {
+      const response = await fetch(url, { ...init, signal: controller.signal });
+      if (!response.ok) {
+        const code: ProviderErrorCode =
+          response.status === 401 || response.status === 403
+            ? 'unauthorized'
+            : response.status === 429
+              ? 'rate_limited'
+              : response.status >= 500
+                ? 'unavailable'
+                : 'invalid_request';
+        const error = new ProviderError(code, code === 'rate_limited' || code === 'unavailable');
+        // Deliberately do not read the response body: it may contain provider internals
+        // and must never be logged or returned to a user.
+        if (!error.retryable || attempt >= options.maxRetries) throw error;
+        lastError = error;
+        retries++;
+        await sleep(retryDelay(attempt, options.retryDelayMs));
         continue;
       }
-      const confidence = Math.max(0, Math.min(0.85, Number(attr.confidence) || 0.6));
-      fields.push({
-        key: def.key,
-        label: def.label,
-        group: def.group as AttributeGroup,
-        unit: attr.unit ?? def.unit,
-        dataType: def.dataType,
-        value: String(attr.value).trim(),
-        rawValue: String(attr.rawValue ?? attr.value).trim(),
-        confidence,
-        locator: page ? { page } : {},
-      });
+
+      let body: unknown;
+      try {
+        body = await response.json();
+      } catch {
+        throw new ProviderError('invalid_response', false);
+      }
+      return { body, requests, retries, latencyMs: Date.now() - started };
+    } catch (error) {
+      if (error instanceof ProviderError) {
+        if (!error.retryable || attempt >= options.maxRetries) {
+          error.usage = { provider, model, requests, retries, promptTokens: 0, completionTokens: 0, totalTokens: 0, latencyMs: Date.now() - started };
+          throw error;
+        }
+        lastError = error;
+        retries++;
+        await sleep(retryDelay(attempt, options.retryDelayMs));
+        continue;
+      }
+      const aborted = (error as { name?: string } | null)?.name === 'AbortError';
+      lastError = new ProviderError(aborted ? 'timeout' : 'unavailable', true);
+      if (attempt >= options.maxRetries) {
+        lastError.usage = {
+          provider,
+          model,
+          requests,
+          retries,
+          promptTokens: 0,
+          completionTokens: 0,
+          totalTokens: 0,
+          latencyMs: Date.now() - started,
+        };
+        throw lastError;
+      }
+      retries++;
+      await sleep(retryDelay(attempt, options.retryDelayMs));
+    } finally {
+      clearTimeout(timer);
     }
-    const sku = (item.sku ?? fields.find((f) => f.key === 'sku')?.value ?? '').trim();
-    const name = (item.name ?? fields.find((f) => f.key === 'name')?.value ?? '').trim();
-    if (!sku && !name) continue;
-    if (sku) {
-      fields.push({
-        key: 'sku',
-        label: 'Manufacturer part number',
-        group: 'identification',
-        unit: null,
-        dataType: 'string',
-        value: sku,
-        rawValue: sku,
-        confidence: 0.8,
-        locator: page ? { page } : {},
-      });
-    }
-    products.push({
-      sku,
-      name,
-      description: item.description?.trim() || null,
-      brand: item.brand?.trim() || null,
-      category: item.category?.trim() || null,
-      attributes: fields.filter((f) => !['sku', 'name', 'description', 'brand', 'category'].includes(f.key)),
-      sources: fields,
-      confidence: 0.75,
-      locator: page ? { page } : {},
-      warnings: ['Values were interpreted by a language model and must be reviewed against the source document'],
-    });
   }
-  return products;
+
+  throw lastError ?? new ProviderError('unknown', false);
 }
 
-class OpenAiProvider implements ModelProvider {
+function usageOf(
+  provider: string,
+  model: string,
+  transport: TransportResult,
+  promptTokens: number,
+  completionTokens: number,
+): LlmUsageSnapshot {
+  const safePrompt = Number.isFinite(promptTokens) && promptTokens > 0 ? Math.trunc(promptTokens) : 0;
+  const safeCompletion = Number.isFinite(completionTokens) && completionTokens > 0 ? Math.trunc(completionTokens) : 0;
+  return {
+    provider,
+    model,
+    requests: transport.requests,
+    retries: transport.retries,
+    promptTokens: safePrompt,
+    completionTokens: safeCompletion,
+    totalTokens: safePrompt + safeCompletion,
+    latencyMs: transport.latencyMs,
+  };
+}
+
+export class OpenAiProvider implements ModelProvider {
   readonly name = 'openai';
-  available(): boolean {
-    return Boolean(env.openaiApiKey);
+  readonly model: string;
+  private readonly apiKey: string | null;
+  private readonly baseUrl: string;
+  private readonly transport: TransportOptions;
+  private readonly maxOutputTokens: number;
+
+  constructor(options: ProviderOptions = {}) {
+    this.apiKey = options.apiKey ?? env.openaiApiKey;
+    this.baseUrl = (options.baseUrl ?? env.openaiBaseUrl).replace(/\/+$/, '');
+    this.model = options.model ?? (env.aiModel || 'gpt-4o-mini');
+    this.transport = {
+      timeoutMs: options.timeoutMs ?? env.aiTimeoutMs,
+      maxRetries: options.maxRetries ?? env.aiMaxRetries,
+      retryDelayMs: options.retryDelayMs ?? env.aiRetryDelayMs,
+    };
+    this.maxOutputTokens = options.maxOutputTokens ?? env.aiMaxOutputTokens;
   }
-  async extractProducts(request: LlmExtractionRequest) {
-    const res = await fetch(`${env.openaiBaseUrl}/chat/completions`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${env.openaiApiKey}` },
-      body: JSON.stringify({
-        model: env.aiModel,
-        temperature: 0,
-        response_format: { type: 'json_object' },
-        messages: [
-          { role: 'system', content: SYSTEM_PROMPT },
-          { role: 'user', content: `Document: ${request.fileName}\n\n${request.text.slice(0, 24000)}` },
-        ],
-      }),
-    });
-    if (!res.ok) throw new Error(`OpenAI extraction failed (${res.status}): ${await res.text()}`);
-    const body = (await res.json()) as { choices?: { message?: { content?: string } }[] };
-    const warnings: string[] = [];
-    const products = toExtractedProducts(parseJson(body.choices?.[0]?.message?.content ?? ''), warnings);
-    return { products, warnings };
+
+  available(): boolean {
+    return Boolean(this.apiKey);
+  }
+
+  async complete(request: LlmCompletionRequest): Promise<LlmCompletionResult> {
+    if (!this.apiKey) throw new ProviderError('not_configured', false);
+    const transport = await postJson(
+      `${this.baseUrl}/chat/completions`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${this.apiKey}` },
+        body: JSON.stringify({
+          model: this.model,
+          temperature: 0,
+          max_tokens: this.maxOutputTokens,
+          response_format: { type: 'json_object' },
+          messages: [
+            { role: 'system', content: request.system },
+            { role: 'user', content: request.user },
+          ],
+        }),
+      },
+      this.name,
+      this.model,
+      this.transport,
+    );
+
+    const body = asRecord(transport.body);
+    const choices = Array.isArray(body['choices']) ? body['choices'] : [];
+    const first = asRecord(choices[0]);
+    const message = asRecord(first['message']);
+    const text = message['content'];
+    if (typeof text !== 'string') throw new ProviderError('invalid_response', false);
+
+    const usage = asRecord(body['usage']);
+    return {
+      text,
+      usage: usageOf(this.name, this.model, transport, Number(usage['prompt_tokens'] ?? 0), Number(usage['completion_tokens'] ?? 0)),
+    };
   }
 }
 
-class AnthropicProvider implements ModelProvider {
+export class AnthropicProvider implements ModelProvider {
   readonly name = 'anthropic';
-  available(): boolean {
-    return Boolean(env.anthropicApiKey);
+  readonly model: string;
+  private readonly apiKey: string | null;
+  private readonly baseUrl: string;
+  private readonly transport: TransportOptions;
+  private readonly maxOutputTokens: number;
+
+  constructor(options: ProviderOptions = {}) {
+    this.apiKey = options.apiKey ?? env.anthropicApiKey;
+    this.baseUrl = (options.baseUrl ?? env.anthropicBaseUrl).replace(/\/+$/, '');
+    const configured = options.model ?? env.aiModel;
+    this.model = configured.startsWith('claude') ? configured : 'claude-3-5-sonnet-latest';
+    this.transport = {
+      timeoutMs: options.timeoutMs ?? env.aiTimeoutMs,
+      maxRetries: options.maxRetries ?? env.aiMaxRetries,
+      retryDelayMs: options.retryDelayMs ?? env.aiRetryDelayMs,
+    };
+    this.maxOutputTokens = options.maxOutputTokens ?? env.aiMaxOutputTokens;
   }
-  async extractProducts(request: LlmExtractionRequest) {
-    const res = await fetch(`${env.anthropicBaseUrl}/v1/messages`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-api-key': env.anthropicApiKey ?? '',
-        'anthropic-version': '2023-06-01',
+
+  available(): boolean {
+    return Boolean(this.apiKey);
+  }
+
+  async complete(request: LlmCompletionRequest): Promise<LlmCompletionResult> {
+    if (!this.apiKey) throw new ProviderError('not_configured', false);
+    const transport = await postJson(
+      `${this.baseUrl}/v1/messages`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-api-key': this.apiKey,
+          'anthropic-version': '2023-06-01',
+        },
+        body: JSON.stringify({
+          model: this.model,
+          max_tokens: this.maxOutputTokens,
+          temperature: 0,
+          system: request.system,
+          messages: [{ role: 'user', content: request.user }],
+        }),
       },
-      body: JSON.stringify({
-        model: env.aiModel.startsWith('claude') ? env.aiModel : 'claude-3-5-sonnet-latest',
-        max_tokens: 4096,
-        temperature: 0,
-        system: SYSTEM_PROMPT,
-        messages: [{ role: 'user', content: `Document: ${request.fileName}\n\n${request.text.slice(0, 24000)}` }],
-      }),
-    });
-    if (!res.ok) throw new Error(`Anthropic extraction failed (${res.status}): ${await res.text()}`);
-    const body = (await res.json()) as { content?: { type: string; text?: string }[] };
-    const text = body.content?.find((c) => c.type === 'text')?.text ?? '';
-    const warnings: string[] = [];
-    const products = toExtractedProducts(parseJson(text), warnings);
-    return { products, warnings };
+      this.name,
+      this.model,
+      this.transport,
+    );
+
+    const body = asRecord(transport.body);
+    const content = Array.isArray(body['content']) ? body['content'] : [];
+    const text = content
+      .map((item) => asRecord(item))
+      .find((item) => item['type'] === 'text')?.['text'];
+    if (typeof text !== 'string') throw new ProviderError('invalid_response', false);
+
+    const usage = asRecord(body['usage']);
+    return {
+      text,
+      usage: usageOf(this.name, this.model, transport, Number(usage['input_tokens'] ?? 0), Number(usage['output_tokens'] ?? 0)),
+    };
   }
 }
 

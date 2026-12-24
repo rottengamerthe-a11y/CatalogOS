@@ -4,6 +4,8 @@ import { ATTRIBUTE_BY_KEY, type ExportFieldMapping, type ExportFormat } from '@c
 import { getDb } from '../db/index.js';
 import { getStorage } from '../storage/index.js';
 import { recordAudit } from '../lib/audit.js';
+import { badRequest } from '../lib/errors.js';
+import { evaluateProductReadiness } from './pim.js';
 
 export interface ExportRequest {
   organizationId: string;
@@ -12,29 +14,134 @@ export interface ExportRequest {
   format: ExportFormat;
   templateId?: string | null;
   productIds?: string[];
-  filters?: { status?: string; category?: string; search?: string };
+  filters?: { status?: string; category?: string; categoryId?: string; search?: string };
   mapping?: ExportFieldMapping[];
 }
 
-interface ProductRow {
+export interface ExportAttributeRow {
+  id: string;
+  key: string;
+  label: string;
+  value: string;
+  unit: string | null;
+  data_type: string;
+  conditions: Record<string, string | null | undefined> | null;
+  condition_signature: string;
+  raw_value: string | null;
+  status: string;
+  evidence_status: string;
+  value_source: string;
+  manual_value: string | null;
+  source_id: string | null;
+}
+
+export interface ExportSourceRow {
+  id: string;
+  file_id: string;
+  file_name: string | null;
+  field: string;
+  field_label: string | null;
+  condition_signature: string;
+  raw_value: string;
+  normalized_value: string | null;
+  unit: string | null;
+  evidence_status: string;
+  confidence: number | null;
+  extraction_method: string;
+  provider: string | null;
+  locator: Record<string, unknown> | null;
+  source_context: string | null;
+  reviewed_by: string | null;
+  reviewed_at: string | null;
+}
+
+export interface ExportProductRow {
   id: string;
   sku: string;
   name: string;
+  product_family?: string | null;
+  name_resolution_status?: string | null;
   description: string | null;
   brand: string | null;
   category: string | null;
   status: string;
   completeness: number | string;
-  attributes: { key: string; label: string; value: string; unit: string | null; data_type: string }[];
+  attributes: ExportAttributeRow[];
+  sources: ExportSourceRow[];
   class_code: string | null;
   class_name: string | null;
+  classification_status: string | null;
   critical_issues: { field: string | null; message: string; severity: string }[];
   open_issues: number | string;
+  conflict_claims: number | string;
+  unapproved_attributes: number | string;
+  unverified_attributes: number | string;
 }
+
+const CORE_EXPORT_FIELDS = new Set([
+  'sku',
+  'name',
+  'product_family',
+  'name_resolution_status',
+  'description',
+  'brand',
+  'category',
+  'status',
+  'completeness',
+  'confidence',
+]);
+
+function escapeLike(input: string): string {
+  return input.replace(/[\\%_]/g, (match) => `\\${match}`);
+}
+
+/**
+ * Server-side validation of a stored or supplied column mapping. The client schema
+ * caps shape and length; this check rejects unknown field/attribute keys and duplicate
+ * columns so a template cannot reference data the export will never contain.
+ */
+export async function validateExportMapping(
+  organizationId: string,
+  mapping: ExportFieldMapping[],
+): Promise<void> {
+  const db = await getDb();
+  const categoryKeys = await db.query<{ key: string }>(
+    'select distinct key from category_attributes where organization_id = $1',
+    [organizationId],
+  );
+  const allowedAttributes = new Set([
+    ...Object.keys(ATTRIBUTE_BY_KEY),
+    ...categoryKeys.map((row) => row.key),
+  ]);
+  const columns = new Set<string>();
+  for (const entry of mapping) {
+    const column = entry.column.trim();
+    if (!column) throw badRequest('Every export column needs a heading');
+    const normalisedColumn = column.toLowerCase();
+    if (columns.has(normalisedColumn)) {
+      throw badRequest(`Export column "${column}" is used more than once`);
+    }
+    columns.add(normalisedColumn);
+    if (entry.source === 'field') {
+      const key = entry.attributeKey ?? '';
+      if (!CORE_EXPORT_FIELDS.has(key) && !allowedAttributes.has(key)) {
+        throw badRequest(`Unknown export field "${key}"`);
+      }
+    } else if (entry.source === 'attribute') {
+      const key = entry.attributeKey ?? '';
+      if (!allowedAttributes.has(key)) throw badRequest(`Unknown export attribute "${key}"`);
+    } else if (entry.source === 'constant' && !entry.attributeKey) {
+      throw badRequest('A constant export column needs a value');
+    }
+  }
+}
+
 
 const DEFAULT_MAPPING: ExportFieldMapping[] = [
   { column: 'SKU', source: 'field', attributeKey: 'sku' },
   { column: 'Product name', source: 'field', attributeKey: 'name' },
+  { column: 'Product family', source: 'field', attributeKey: 'product_family' },
+  { column: 'Name resolution status', source: 'field', attributeKey: 'name_resolution_status' },
   { column: 'Description', source: 'field', attributeKey: 'description' },
   { column: 'Brand', source: 'field', attributeKey: 'brand' },
   { column: 'Category', source: 'field', attributeKey: 'category' },
@@ -94,14 +201,45 @@ function toCsv(rows: ResolvedRow[], columns: string[]): string {
   return `\uFEFF${header}\r\n${body}`;
 }
 
-function isNumericAttributeValue(attribute: ProductRow['attributes'][number]): boolean {
+function formatConditionQualifier(
+  conditions: Record<string, string | null | undefined> | null | undefined,
+  conditionSignature?: string | null,
+): string {
+  if (conditions && typeof conditions === 'object') {
+    const entries = Object.entries(conditions)
+      .filter(([, v]) => typeof v === 'string' && v.trim() !== '')
+      .map(([, v]) => v!.trim());
+    if (entries.length > 0) return entries.join(', ');
+  }
+  const sig = (conditionSignature ?? '').trim();
+  if (!sig) return '';
+  return sig
+    .split('|')
+    .map((part) => {
+      const idx = part.indexOf('=');
+      return idx >= 0 ? part.slice(idx + 1).trim() : part.trim();
+    })
+    .filter(Boolean)
+    .join(', ');
+}
+
+function formatAttributeScalar(attribute: ExportAttributeRow): string {
+  return `${attribute.value}${attribute.unit ? ` ${attribute.unit}` : ''}`;
+}
+
+function isNumericAttributeValue(attribute: ExportAttributeRow): boolean {
   return attribute.data_type === 'number' && !attribute.unit && isPlainNumber(attribute.value);
 }
 
-export function resolveRow(product: ProductRow, mapping: ExportFieldMapping[]): ResolvedRow {
+export function resolveRow(product: ExportProductRow, mapping: ExportFieldMapping[]): ResolvedRow {
   const values: Record<string, string> = {};
   const numericColumns = new Set<string>();
-  const attributes = new Map(product.attributes.map((a) => [a.key, a]));
+  const attributesByKey = new Map<string, ExportAttributeRow[]>();
+  for (const attr of product.attributes) {
+    const list = attributesByKey.get(attr.key) ?? [];
+    list.push(attr);
+    attributesByKey.set(attr.key, list);
+  }
   for (const field of mapping) {
     let value = '';
     if (field.source === 'field') {
@@ -109,14 +247,37 @@ export function resolveRow(product: ProductRow, mapping: ExportFieldMapping[]): 
       const direct = (product as unknown as Record<string, unknown>)[key];
       value = direct == null ? '' : String(direct);
     } else if (field.source === 'attribute') {
-      const attr = attributes.get(field.attributeKey ?? '');
-      if (attr) {
-        value = `${attr.value}${attr.unit ? ` ${attr.unit}` : ''}`;
-        if (isNumericAttributeValue(attr)) numericColumns.add(field.column);
+      const matches = attributesByKey.get(field.attributeKey ?? '') ?? [];
+      if (field.conditionSignature !== undefined) {
+        const target = matches.find((a) => (a.condition_signature ?? '') === field.conditionSignature);
+        if (target) {
+          value = formatAttributeScalar(target);
+          if (isNumericAttributeValue(target)) numericColumns.add(field.column);
+        }
+      } else if (matches.length === 1) {
+        const only = matches[0]!;
+        const qual = formatConditionQualifier(only.conditions, only.condition_signature);
+        if (!qual) {
+          value = formatAttributeScalar(only);
+          if (isNumericAttributeValue(only)) numericColumns.add(field.column);
+        } else {
+          value = `${formatAttributeScalar(only)} [@ ${qual}]`;
+        }
+      } else if (matches.length > 1) {
+        value = matches
+          .map((a) => {
+            const qual = formatConditionQualifier(a.conditions, a.condition_signature);
+            return qual ? `${formatAttributeScalar(a)} [@ ${qual}]` : formatAttributeScalar(a);
+          })
+          .join('; ');
       }
     } else if (field.source === 'attributes') {
       value = product.attributes
-        .map((a) => `${a.label}: ${a.value}${a.unit ? ` ${a.unit}` : ''}`)
+        .map((a) => {
+          const qual = formatConditionQualifier(a.conditions, a.condition_signature);
+          const label = qual ? `${a.label} (${qual})` : a.label;
+          return `${label}: ${formatAttributeScalar(a)}`;
+        })
         .join('; ');
     } else if (field.source === 'classification') {
       value = product.class_code ? `${product.class_code} ${product.class_name ?? ''}`.trim() : '';
@@ -128,11 +289,333 @@ export function resolveRow(product: ProductRow, mapping: ExportFieldMapping[]): 
   return { values, numericColumns };
 }
 
+const CANONICAL_LONG_CSV_COLUMNS = [
+  'Product ID',
+  'SKU',
+  'Product name',
+  'Product family',
+  'Name resolution status',
+  'Brand',
+  'Category',
+  'Status',
+  'ETIM class',
+  'Attribute ID',
+  'Attribute key',
+  'Attribute label',
+  'Value',
+  'Unit',
+  'Conditions JSON',
+  'Condition signature',
+  'Raw value',
+  'Attribute status',
+  'Evidence status',
+  'Value source',
+  'Manual value',
+  'Source count',
+  'Source claims',
+];
+
+function matchingSourcesForAttribute(
+  product: ExportProductRow,
+  attr: ExportAttributeRow,
+): ExportSourceRow[] {
+  const sig = attr.condition_signature ?? '';
+  return product.sources.filter(
+    (s) => s.field === attr.key && (s.condition_signature ?? '') === sig,
+  );
+}
+
+export function buildCanonicalLongCsv(products: ExportProductRow[]): string {
+  const rows: ResolvedRow[] = [];
+  for (const product of products) {
+    const etim =
+      product.class_code && product.classification_status === 'approved'
+        ? `${product.class_code} ${product.class_name ?? ''}`.trim()
+        : '';
+    const baseValues = {
+      'Product ID': product.id,
+      SKU: product.sku,
+      'Product name': product.name,
+      'Product family': product.product_family ?? '',
+      'Name resolution status': product.name_resolution_status ?? '',
+      Brand: product.brand ?? '',
+      Category: product.category ?? '',
+      Status: product.status,
+      'ETIM class': etim,
+    };
+    if (product.attributes.length === 0) {
+      rows.push({
+        values: {
+          ...baseValues,
+          'Attribute ID': '',
+          'Attribute key': '',
+          'Attribute label': '',
+          Value: '',
+          Unit: '',
+          'Conditions JSON': '',
+          'Condition signature': '',
+          'Raw value': '',
+          'Attribute status': '',
+          'Evidence status': '',
+          'Value source': '',
+          'Manual value': '',
+          'Source count': String(product.sources.length),
+          'Source claims': product.sources.length > 0 ? JSON.stringify(product.sources) : '',
+        },
+        numericColumns: new Set<string>(),
+      });
+      continue;
+    }
+    for (const attr of product.attributes) {
+      const claims = matchingSourcesForAttribute(product, attr);
+      const numericColumns = new Set<string>();
+      if (isNumericAttributeValue(attr)) numericColumns.add('Value');
+      rows.push({
+        values: {
+          ...baseValues,
+          'Attribute ID': attr.id,
+          'Attribute key': attr.key,
+          'Attribute label': attr.label,
+          Value: attr.value,
+          Unit: attr.unit ?? '',
+          'Conditions JSON': attr.conditions ? JSON.stringify(attr.conditions) : '',
+          'Condition signature': attr.condition_signature ?? '',
+          'Raw value': attr.raw_value ?? '',
+          'Attribute status': attr.status,
+          'Evidence status': attr.evidence_status,
+          'Value source': attr.value_source,
+          'Manual value': attr.manual_value ?? '',
+          'Source count': String(claims.length),
+          'Source claims':
+            claims.length > 0
+              ? JSON.stringify(
+                  claims.map((c) => ({
+                    id: c.id,
+                    rawValue: c.raw_value,
+                    normalizedValue: c.normalized_value,
+                    unit: c.unit,
+                    evidenceStatus: c.evidence_status,
+                    fileName: c.file_name,
+                    locator: c.locator,
+                  })),
+                )
+              : '',
+        },
+        numericColumns,
+      });
+    }
+  }
+  return toCsv(rows, CANONICAL_LONG_CSV_COLUMNS);
+}
+
+export function buildJsonExport(products: ExportProductRow[], rows: ResolvedRow[]) {
+  return products.map((product, index) => {
+    const keyCounts = new Map<string, number>();
+    for (const attr of product.attributes) {
+      keyCounts.set(attr.key, (keyCounts.get(attr.key) ?? 0) + 1);
+    }
+    const specifications: Record<string, { value: string; unit: string | null }> = {};
+    for (const attr of product.attributes) {
+      const count = keyCounts.get(attr.key) ?? 0;
+      const specKey =
+        count > 1 && (attr.condition_signature ?? '') !== ''
+          ? `${attr.key} [${attr.condition_signature}]`
+          : attr.key;
+      specifications[specKey] = { value: attr.value, unit: attr.unit };
+    }
+    return {
+      ...rows[index]!.values,
+      _meta: {
+        productId: product.id,
+        productFamily: product.product_family ?? null,
+        nameResolutionStatus: product.name_resolution_status ?? null,
+        category: product.category,
+        specifications,
+        attributes: product.attributes.map((attr) => {
+          const claims = matchingSourcesForAttribute(product, attr);
+          return {
+            id: attr.id,
+            key: attr.key,
+            label: attr.label,
+            value: attr.value,
+            unit: attr.unit,
+            dataType: attr.data_type,
+            conditions: attr.conditions ?? null,
+            conditionSignature: attr.condition_signature ?? '',
+            rawValue: attr.raw_value ?? null,
+            status: attr.status,
+            evidenceStatus: attr.evidence_status,
+            valueSource: attr.value_source,
+            manualValue: attr.manual_value ?? null,
+            sourceId: attr.source_id ?? null,
+            sources: claims.map((c) => ({
+              id: c.id,
+              fileId: c.file_id,
+              fileName: c.file_name,
+              rawValue: c.raw_value,
+              normalizedValue: c.normalized_value,
+              unit: c.unit,
+              evidenceStatus: c.evidence_status,
+              confidence: c.confidence,
+              extractionMethod: c.extraction_method,
+              locator: c.locator,
+              sourceContext: c.source_context,
+            })),
+          };
+        }),
+        sources: product.sources.map((s) => ({
+          id: s.id,
+          fileId: s.file_id,
+          fileName: s.file_name,
+          field: s.field,
+          fieldLabel: s.field_label,
+          conditionSignature: s.condition_signature ?? '',
+          rawValue: s.raw_value,
+          normalizedValue: s.normalized_value,
+          unit: s.unit,
+          evidenceStatus: s.evidence_status,
+          confidence: s.confidence,
+          extractionMethod: s.extraction_method,
+          provider: s.provider,
+          locator: s.locator,
+          sourceContext: s.source_context,
+          reviewedBy: s.reviewed_by,
+          reviewedAt: s.reviewed_at,
+        })),
+        etim:
+          product.class_code && product.classification_status === 'approved'
+            ? { code: product.class_code, name: product.class_name }
+            : null,
+      },
+    };
+  });
+}
+
+function finalizeSheet(sheet: ExcelJS.Worksheet) {
+  sheet.getRow(1).font = { bold: true };
+  sheet.columns.forEach((col) => {
+    col.width = Math.min(60, Math.max(12, ...(col.values ?? []).map((v) => String(v ?? '').length + 2)));
+  });
+  sheet.views = [{ state: 'frozen', ySplit: 1 }];
+}
+
+export async function buildXlsxExport(
+  products: ExportProductRow[],
+  rows: ResolvedRow[],
+  columns: string[],
+): Promise<Buffer> {
+  const workbook = new ExcelJS.Workbook();
+  workbook.creator = 'CatalogOS';
+  workbook.created = new Date();
+
+  const productSheet = workbook.addWorksheet('Catalogue');
+  const productHeaders = ['Product ID', ...columns];
+  productSheet.addRow(productHeaders);
+  products.forEach((product, idx) => {
+    productSheet.addRow([product.id, ...columns.map((c) => rows[idx]!.values[c] ?? '')]);
+  });
+  finalizeSheet(productSheet);
+
+  const attrSheet = workbook.addWorksheet('Attributes');
+  attrSheet.addRow([
+    'Product ID',
+    'SKU',
+    'Attribute ID',
+    'Attribute key',
+    'Attribute label',
+    'Value',
+    'Unit',
+    'Data type',
+    'Conditions JSON',
+    'Condition signature',
+    'Raw value',
+    'Status',
+    'Evidence status',
+    'Value source',
+    'Manual value',
+    'Primary source ID',
+  ]);
+  for (const product of products) {
+    for (const attr of product.attributes) {
+      attrSheet.addRow([
+        product.id,
+        product.sku,
+        attr.id,
+        attr.key,
+        attr.label,
+        attr.value,
+        attr.unit ?? '',
+        attr.data_type,
+        attr.conditions ? JSON.stringify(attr.conditions) : '',
+        attr.condition_signature ?? '',
+        attr.raw_value ?? '',
+        attr.status,
+        attr.evidence_status,
+        attr.value_source,
+        attr.manual_value ?? '',
+        attr.source_id ?? '',
+      ]);
+    }
+  }
+  finalizeSheet(attrSheet);
+
+  const sourceSheet = workbook.addWorksheet('Source evidence');
+  sourceSheet.addRow([
+    'Source ID',
+    'Product ID',
+    'SKU',
+    'Field',
+    'Field label',
+    'Condition signature',
+    'Raw value',
+    'Normalized value',
+    'Unit',
+    'Evidence status',
+    'Confidence',
+    'Extraction method',
+    'Provider',
+    'File name',
+    'Locator',
+    'Source context',
+    'Reviewed by',
+    'Reviewed at',
+  ]);
+  for (const product of products) {
+    for (const src of product.sources) {
+      sourceSheet.addRow([
+        src.id,
+        product.id,
+        product.sku,
+        src.field,
+        src.field_label ?? '',
+        src.condition_signature ?? '',
+        src.raw_value,
+        src.normalized_value ?? '',
+        src.unit ?? '',
+        src.evidence_status,
+        src.confidence ?? '',
+        src.extraction_method,
+        src.provider ?? '',
+        src.file_name ?? '',
+        src.locator ? JSON.stringify(src.locator) : '',
+        src.source_context ?? '',
+        src.reviewed_by ?? '',
+        src.reviewed_at ?? '',
+      ]);
+    }
+  }
+  finalizeSheet(sourceSheet);
+
+  return Buffer.from(await workbook.xlsx.writeBuffer());
+}
+
 export async function runExport(
   request: ExportRequest,
 ): Promise<{ jobId: string; status: string; errors: number; excludedProducts: number }> {
   const db = await getDb();
+  const hasExplicitMapping = Boolean(request.mapping || request.templateId);
   const mapping = request.mapping ?? (await resolveTemplateMapping(request));
+  await validateExportMapping(request.organizationId, mapping);
   const columns = mapping.map((m) => m.column);
   if (columns.length === 0) throw new Error('The export requires at least one mapped column');
 
@@ -145,33 +628,37 @@ export async function runExport(
 
   const products = await loadProducts(request);
   const errors: { entityId: string; sku: string; field: string | null; message: string; severity: string }[] = [];
-  const exportable: ProductRow[] = [];
+  const exportable: ExportProductRow[] = [];
   const blockedProducts = new Set<string>();
+  const wantsClassification = mapping.some((entry) => entry.source === 'classification');
 
   for (const product of products) {
-    let blocked = false;
-    if (product.status !== 'approved') {
-      blocked = true;
-      errors.push({
-        entityId: product.id,
-        sku: product.sku || '(no SKU)',
-        field: 'status',
-        message: `Product is ${product.status.replace('_', ' ')}. Approve it before exporting.`,
-        severity: 'critical',
-      });
+    const blockers = evaluateProductReadiness(
+      {
+        status: product.status,
+        criticalIssues: product.critical_issues,
+        conflictClaims: Number(product.conflict_claims ?? 0),
+        unapprovedAttributes: Number(product.unapproved_attributes ?? 0),
+        unverifiedAttributes: Number(product.unverified_attributes ?? 0),
+        classificationStatus: product.classification_status,
+        wantsClassification,
+      },
+      'export',
+    );
+    if (blockers.length > 0) {
+      for (const b of blockers) {
+        errors.push({
+          entityId: product.id,
+          sku: product.sku || '(no SKU)',
+          field: b.field,
+          message: b.message,
+          severity: b.severity,
+        });
+      }
+      blockedProducts.add(product.id);
+    } else {
+      exportable.push(product);
     }
-    for (const issue of product.critical_issues) {
-      blocked = true;
-      errors.push({
-        entityId: product.id,
-        sku: product.sku || '(no SKU)',
-        field: issue.field,
-        message: issue.message,
-        severity: issue.severity,
-      });
-    }
-    if (!blocked) exportable.push(product);
-    else blockedProducts.add(product.id);
   }
 
   const rows = exportable.map((p) => resolveRow(p, mapping));
@@ -204,37 +691,17 @@ export async function runExport(
   let extension: string;
   let mimeType: string;
   if (request.format === 'csv') {
-    buffer = Buffer.from(toCsv(rows, columns), 'utf8');
+    const csvContent = hasExplicitMapping ? toCsv(rows, columns) : buildCanonicalLongCsv(exportable);
+    buffer = Buffer.from(csvContent, 'utf8');
     extension = 'csv';
     mimeType = 'text/csv';
   } else if (request.format === 'json') {
-    const json = exportable.map((product, index) => ({
-      ...rows[index]!.values,
-      _meta: {
-        productId: product.id,
-        category: product.category,
-        specifications: Object.fromEntries(
-          product.attributes.map((a) => [a.key, { value: a.value, unit: a.unit }]),
-        ),
-        etim: product.class_code ? { code: product.class_code, name: product.class_name } : null,
-      },
-    }));
+    const json = buildJsonExport(exportable, rows);
     buffer = Buffer.from(JSON.stringify(json, null, 2), 'utf8');
     extension = 'json';
     mimeType = 'application/json';
   } else {
-    const workbook = new ExcelJS.Workbook();
-    workbook.creator = 'CatalogOS';
-    workbook.created = new Date();
-    const sheet = workbook.addWorksheet('Catalogue');
-    sheet.addRow(columns);
-    sheet.getRow(1).font = { bold: true };
-    for (const row of rows) sheet.addRow(columns.map((c) => row.values[c] ?? ''));
-    sheet.columns.forEach((col) => {
-      col.width = Math.min(60, Math.max(12, ...(col.values ?? []).map((v) => String(v ?? '').length + 2)));
-    });
-    sheet.views = [{ state: 'frozen', ySplit: 1 }];
-    buffer = Buffer.from(await workbook.xlsx.writeBuffer());
+    buffer = await buildXlsxExport(exportable, rows, columns);
     extension = 'xlsx';
     mimeType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
   }
@@ -285,7 +752,7 @@ async function resolveTemplateMapping(request: ExportRequest): Promise<ExportFie
   return defaultTemplate?.mapping?.length ? defaultTemplate.mapping : DEFAULT_MAPPING;
 }
 
-async function loadProducts(request: ExportRequest): Promise<ProductRow[]> {
+async function loadProducts(request: ExportRequest): Promise<ExportProductRow[]> {
   const db = await getDb();
   const where = ['p.organization_id = $1', 'p.project_id = $2'];
   const params: unknown[] = [request.organizationId, request.projectId];
@@ -293,42 +760,69 @@ async function loadProducts(request: ExportRequest): Promise<ProductRow[]> {
     params.push(request.productIds);
     where.push(`p.id = any($${params.length}::uuid[])`);
   }
-  if (request.filters?.category) {
+  if (request.filters?.status) {
+    params.push(request.filters.status);
+    where.push(`p.status = $${params.length}`);
+  }
+  if (request.filters?.categoryId) {
+    params.push(request.filters.categoryId);
+    where.push(`p.category_id = $${params.length}`);
+  } else if (request.filters?.category) {
     params.push(request.filters.category);
     where.push(`p.category = $${params.length}`);
   }
   if (request.filters?.search) {
-    params.push(`%${request.filters.search}%`);
+    params.push(`%${escapeLike(request.filters.search)}%`);
     where.push(`(p.sku ilike $${params.length} or p.name ilike $${params.length})`);
   }
 
-  const rows = await db.query<ProductRow>(
-    `select p.id, p.sku, p.name, p.description, p.brand, p.category, p.status, p.completeness,
-            c.class_code, c.class_name,
+  const rows = await db.query<ExportProductRow>(
+    `select p.id, p.sku, p.name, p.product_family, p.name_resolution_status, p.description, p.brand, p.category, p.status, p.completeness,
+            case when c.status = 'approved' then c.class_code end as class_code,
+            case when c.status = 'approved' then c.class_name end as class_name,
+            c.status as classification_status,
             coalesce((select jsonb_agg(jsonb_build_object('field', i.field, 'message', i.message, 'severity', i.severity))
                        from validation_issues i
                       where i.product_id = p.id and i.status = 'open' and i.severity = 'critical'), '[]'::jsonb) as critical_issues,
-            (select count(*)::int from validation_issues i where i.product_id = p.id and i.status = 'open') as open_issues
+            (select count(*)::int from validation_issues i where i.product_id = p.id and i.status = 'open') as open_issues,
+            (select count(*)::int from product_sources s where s.product_id = p.id and s.evidence_status = 'conflict') as conflict_claims,
+            (select count(*)::int from product_attributes a
+              where a.product_id = p.id and a.status not in ('approved', 'rejected') and btrim(a.value) <> '') as unapproved_attributes,
+            (select count(*)::int from product_attributes a
+              where a.product_id = p.id and a.status <> 'rejected' and btrim(a.value) <> ''
+                and a.evidence_status in ('unverified', 'conflict')) as unverified_attributes
        from products p
-       left join classification_mappings c on c.product_id = p.id and c.status = 'approved'
+       left join classification_mappings c on c.product_id = p.id
       where ${where.join(' and ')}
       order by p.sku`,
     params,
   );
 
   for (const row of rows) {
-    const attributes = await db.query<{
-      key: string;
-      label: string;
-      value: string;
-      unit: string | null;
-      data_type: string;
-    }>(
-      `select key, label, value, unit, data_type from product_attributes
-        where product_id = $1 and status = 'approved' and value <> '' order by group_name, label`,
+    const attributes = await db.query<ExportAttributeRow>(
+      `select id, key, label, value, unit, data_type,
+              conditions, coalesce(condition_signature, '') as condition_signature,
+              raw_value, status, evidence_status, value_source, manual_value, source_id
+         from product_attributes
+        where product_id = $1 and status = 'approved' and btrim(value) <> ''
+          and evidence_status in ('approved', 'verified')
+        order by group_name, label, condition_signature`,
+      [row.id],
+    );
+    const sources = await db.query<ExportSourceRow>(
+      `select s.id, s.file_id, f.file_name, s.field, s.field_label,
+              coalesce(s.condition_signature, '') as condition_signature,
+              s.raw_value, s.normalized_value, s.unit, s.evidence_status,
+              s.confidence, s.extraction_method, s.provider, s.locator,
+              s.source_context, s.reviewed_by, s.reviewed_at
+         from product_sources s
+         left join uploaded_files f on f.id = s.file_id
+        where s.product_id = $1
+        order by s.field, s.condition_signature, s.created_at`,
       [row.id],
     );
     row.attributes = attributes;
+    row.sources = sources;
     row.critical_issues = Array.isArray(row.critical_issues) ? row.critical_issues : [];
   }
   return rows;

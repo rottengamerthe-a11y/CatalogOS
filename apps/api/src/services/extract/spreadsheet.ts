@@ -1,5 +1,6 @@
 import ExcelJS from 'exceljs';
 import { ATTRIBUTE_BY_KEY, type AttributeDefinition } from '@catalogos/shared';
+import { clampContext } from './evidence.js';
 import { CORE_KEYS, type ExtractedField, type ExtractedProduct, type SheetData } from './types.js';
 import { definitionFor, isBlank, parseValue, resolveHeader } from './value.js';
 
@@ -32,7 +33,7 @@ function columnLetter(index: number): string {
   return letters;
 }
 
-export function parseCsv(text: string): string[][] {
+function parseCsvWithLines(text: string): { rows: string[][]; rowNumbers: number[] } {
   const clean = text.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
   const sample = clean.split('\n').slice(0, 20).join('\n');
   const counts: Record<string, number> = { ',': 0, ';': 0, '\t': 0, '|': 0 };
@@ -44,11 +45,13 @@ export function parseCsv(text: string): string[][] {
   const delimiter = Object.entries(counts).sort((a, b) => b[1] - a[1])[0]![0];
 
   const rows: string[][] = [];
+  const rowNumbers: number[] = [];
   let row: string[] = [];
   let field = '';
   const lines = clean.split('\n');
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
+    const startLine = i + 1;
     let inQuotes = false;
     field = '';
     row = [];
@@ -89,16 +92,25 @@ export function parseCsv(text: string): string[][] {
       }
     }
     row.push(field.trim());
+    // Blank lines are not product rows, but later rows keep their physical line
+    // number so evidence points at the line the user sees in the CSV file.
+    if (!row.some((c) => c !== '')) continue;
     rows.push(row);
+    rowNumbers.push(startLine);
   }
-  return rows.filter((r) => r.some((c) => c !== ''));
+  return { rows, rowNumbers };
+}
+
+export function parseCsv(text: string): string[][] {
+  return parseCsvWithLines(text).rows;
 }
 
 export async function readSheets(buffer: Buffer, fileName: string): Promise<SheetData[]> {
   const ext = fileName.split('.').pop()?.toLowerCase();
   if (ext === 'csv') {
     const text = buffer.toString('utf8');
-    return [{ name: 'CSV', rows: parseCsv(text), sourceType: 'spreadsheet' }];
+    const parsed = parseCsvWithLines(text);
+    return [{ name: 'CSV', rows: parsed.rows, rowNumbers: parsed.rowNumbers, sourceType: 'spreadsheet' }];
   }
 
   const workbook = new ExcelJS.Workbook();
@@ -106,14 +118,20 @@ export async function readSheets(buffer: Buffer, fileName: string): Promise<Shee
   const sheets: SheetData[] = [];
   workbook.eachSheet((worksheet) => {
     const rows: string[][] = [];
+    const rowNumbers: number[] = [];
     worksheet.eachRow({ includeEmpty: false }, (row) => {
       const values: string[] = [];
       row.eachCell({ includeEmpty: true }, (cell) => {
         values.push(cellText(cell.value));
       });
-      if (values.some((v) => v !== '')) rows.push(values);
+      if (values.some((v) => v !== '')) {
+        rows.push(values);
+        rowNumbers.push(row.number);
+      }
     });
-    if (rows.length > 0) sheets.push({ name: worksheet.name, rows, sourceType: 'spreadsheet' });
+    if (rows.length > 0) {
+      sheets.push({ name: worksheet.name, rows, rowNumbers, sourceType: 'spreadsheet' });
+    }
   });
   return sheets;
 }
@@ -174,13 +192,13 @@ export function extractFromSheet(sheet: SheetData): { products: ExtractedProduct
   const detection = detectHeader(sheet.rows);
   if (!detection) return { products: [], sheets: [], rowsSeen: 0, warnings: [] };
 
-  const headerRow = sheet.rows[detection.headerIndex]!;
   const products: ExtractedProduct[] = [];
   const warnings: string[] = [];
   let rowsSeen = 0;
 
   for (let r = detection.headerIndex + 1; r < sheet.rows.length; r++) {
     const row = sheet.rows[r]!;
+    const rowNumber = sheet.rowNumbers?.[r] ?? r + 1;
     if (row.every((c) => isBlank(c))) continue;
     rowsSeen++;
 
@@ -201,19 +219,25 @@ export function extractFromSheet(sheet: SheetData): { products: ExtractedProduct
       if (!field) continue;
       field.locator = {
         sheet: sheet.name,
-        row: r + 1,
+        row: rowNumber,
         column: columnLetter(column.index + 1),
-        cell: `${columnLetter(column.index + 1)}${r + 1}`,
+        cell: `${columnLetter(column.index + 1)}${rowNumber}`,
       };
+      field.extractionMethod = 'deterministic';
       fields.push(field);
     }
     if (fields.length === 0) continue;
+
+    // The row is the context that makes a bare value meaningful ("230" only means
+    // voltage because the row's other cells and headers say so).
+    const rowContext = clampContext(fields.map((f) => `${f.label}: ${f.rawValue}`).join(' | '), 700);
+    for (const field of fields) field.sourceContext = rowContext;
 
     const core = new Map(fields.filter((f) => CORE_KEYS.has(f.key)).map((f) => [f.key, f]));
     const sku = core.get('sku')?.value ?? '';
     const name = core.get('name')?.value ?? '';
     if (!sku && !name) {
-      warnings.push(`Row ${r + 1} on "${sheet.name}" has no part number or name and was skipped`);
+      warnings.push(`Row ${rowNumber} on "${sheet.name}" has no part number or name and was skipped`);
       continue;
     }
 
@@ -237,14 +261,16 @@ export function extractFromSheet(sheet: SheetData): { products: ExtractedProduct
       attributes,
       sources: fields,
       confidence: Math.round(identityConfidence * 1000) / 1000,
-      locator: { sheet: sheet.name, row: r + 1 },
+      locator: { sheet: sheet.name, row: rowNumber },
       warnings: productWarnings,
+      extractionMethod: 'deterministic',
     });
   }
 
   if (products.length === 0) {
+    const headerNumber = sheet.rowNumbers?.[detection.headerIndex] ?? detection.headerIndex + 1;
     warnings.push(
-      `No product rows were recognised on sheet "${sheet.name}". Detected ${detection.columns.length} mapped columns starting at row ${detection.headerIndex + 1}.`,
+      `No product rows were recognised on sheet "${sheet.name}". Detected ${detection.columns.length} mapped columns starting at row ${headerNumber}.`,
     );
   }
   return { products, sheets: [sheet.name], rowsSeen, warnings };

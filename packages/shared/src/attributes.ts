@@ -73,11 +73,57 @@ export const ATTRIBUTE_DEFINITIONS: AttributeDefinition[] = [
     'frequency', 'rated frequency', 'mains frequency',
   ], { range: [1, 1000] }),
   def('poles', 'Number of poles', 'electrical', null, 'number', [
-    'poles', 'number of poles', 'pole', 'ways', 'no. of poles',
+    'poles', 'number of poles', 'pole', 'ways', 'no. of poles', 'nº poles', 'n° poles', 'no poles',
   ], { range: [1, 24] }),
   def('breaking_capacity', 'Breaking capacity', 'electrical', 'kA', 'number', [
     'breaking capacity', 'rated breaking capacity', 'short circuit capacity', 'short-circuit capacity', 'icn', 'icu',
+    'interr rating', 'interr. rating', 'interrupting rating', 'interrupting capacity',
   ], { range: [0.1, 200] }),
+  def('thermal_trip', 'Thermal trip', 'electrical', 'A', 'string', [
+    'thermal trip', 'thermal trip (a)', 'thermal setting',
+  ]),
+  def('instantaneous_trip', 'Instantaneous trip', 'electrical', 'A', 'string', [
+    'instantaneous trip', 'instant trip', 'instant. trip', 'instant. trip (a)',
+  ]),
+  def('thermal_adjustment', 'Thermal adjustment', 'electrical', 'In', 'string', [
+    'thermal adjustment',
+  ]),
+  def('magnetic_setting', 'Magnetic setting', 'electrical', 'In', 'string', [
+    'magnetic setting',
+  ]),
+  def('magnetic_setting_fixed_value', 'Magnetic setting fixed value', 'electrical', 'A', 'number', [
+    'magnetic setting fixed value',
+  ], { range: [1, 100000] }),
+  def('earth_leakage_sensitivity', 'Earth leakage sensitivity', 'electrical', 'A', 'string', [
+    'earth leakage sensitivity',
+  ]),
+  def('earth_leakage_tripping_delay', 'Earth leakage tripping delay', 'electrical', 's', 'string', [
+    'earth leakage tripping delay', 'earth leakage delay',
+  ]),
+  def('earth_leakage_module_display', 'Earth leakage module display', 'electrical', null, 'string', [
+    'earth leakage module display',
+  ]),
+  def('earth_leakage_delay_condition', 'Earth leakage delay condition', 'electrical', null, 'string', [
+    'earth leakage delay condition',
+  ]),
+  def('Ir', 'Overload trip setting (Ir)', 'electrical', null, 'string', [
+    'overload trip setting ir',
+  ]),
+  def('Tr', 'Overload time delay (Tr)', 'electrical', 's', 'string', [
+    'overload time delay tr',
+  ]),
+  def('Isd', 'Short-circuit trip setting (Isd)', 'electrical', null, 'string', [
+    'short circuit trip setting isd',
+  ]),
+  def('Tsd', 'Short-circuit time delay (Tsd)', 'electrical', 's', 'string', [
+    'short circuit time delay tsd',
+  ]),
+  def('energy_metering_functions', 'Energy metering functions', 'electrical', null, 'string', [
+    'energy metering functions',
+  ]),
+  def('trip_unit', 'Trip unit', 'electrical', null, 'string', [
+    'trip unit', 'trip unit type',
+  ]),
   def('power', 'Power rating', 'electrical', 'W', 'number', [
     'power', 'power rating', 'rated power', 'wattage',
   ], { range: [0.001, 10000000] }),
@@ -98,6 +144,10 @@ export const ATTRIBUTE_DEFINITIONS: AttributeDefinition[] = [
   def('height', 'Height', 'mechanical', 'mm', 'number', ['height', 'h'], { range: [0.1, 10000] }),
   def('width', 'Width', 'mechanical', 'mm', 'number', ['width', 'w'], { range: [0.1, 10000] }),
   def('depth', 'Depth', 'mechanical', 'mm', 'number', ['depth', 'd', 'length of installation'], { range: [0.1, 10000] }),
+  def('length', 'Length', 'mechanical', 'mm', 'number', ['length'], { range: [0.1, 100000] }),
+  def('frame_compatibility', 'Frame compatibility', 'mechanical', null, 'string', [
+    'frame compatibility', 'compatible frame', 'compatible frames',
+  ]),
   def('dimensions', 'Dimensions', 'mechanical', 'mm', 'string', [
     'dimensions', 'size', 'dimension', 'overall dimensions',
   ]),

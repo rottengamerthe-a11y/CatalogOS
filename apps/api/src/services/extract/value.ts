@@ -30,6 +30,9 @@ const UNIT_TABLE: Record<string, { dimension: string; toBase: number }> = {
   mm: { dimension: 'length', toBase: 1 },
   cm: { dimension: 'length', toBase: 10 },
   m: { dimension: 'length', toBase: 1000 },
+  in: { dimension: 'length', toBase: 25.4 },
+  inch: { dimension: 'length', toBase: 25.4 },
+  inches: { dimension: 'length', toBase: 25.4 },
   kg: { dimension: 'mass', toBase: 1 },
   g: { dimension: 'mass', toBase: 0.001 },
   gr: { dimension: 'mass', toBase: 0.001 },
@@ -63,7 +66,10 @@ const CANONICAL_UNITS: Record<string, { dimension: string; factor: number }> = {
   months: { dimension: 'duration', factor: 1 },
 };
 
-const NUMBER_PATTERN = /-?\d+(?:[.,]\d+)?(?:\s*[/±]\s*-?\d+(?:[.,]\d+)?)?/;
+// A number pattern that requires the number to either start at the beginning of the string
+// or be preceded by whitespace, opening bracket/paren, or colon/tilde/equals.
+// This prevents bookmark codes like "B-2" or model codes like "EZC-100" from matching "-2" or "-100".
+const NUMBER_PATTERN = /(?:^|[\s(:=~])(-?\d+(?:[.,]\d+)?(?:\s*[/±]\s*-?\d+(?:[.,]\d+)?)?)/;
 
 function cleanNumber(raw: string): number {
   return Number(raw.replace(/\s/g, '').replace(',', '.'));
@@ -81,15 +87,29 @@ export function resolveHeader(header: string): { key: string; confidence: number
     return { key: ATTRIBUTE_ALIAS_INDEX[withoutUnit]!, confidence: 0.9 };
   }
 
+  // Tolerate trailing operating-condition qualifiers in headers: "Interr. Rating @400V"
+  const beforeAt = header.split('@')[0]?.trim() ?? '';
+  if (beforeAt && beforeAt.length < header.trim().length) {
+    const normBeforeAt = normaliseHeader(beforeAt).replace(/\b(a|ma|ka|v|kv|w|kw|hz|mm|cm|kg|g|pcs|mm2)\b$/g, '').trim();
+    if (normBeforeAt && ATTRIBUTE_ALIAS_INDEX[normBeforeAt]) {
+      return { key: ATTRIBUTE_ALIAS_INDEX[normBeforeAt]!, confidence: 0.9 };
+    }
+  }
+
   // Token containment for compound headers.
+  // Enforce that candidate labels cannot be prose sentences: limit token size and require >= 60% token match.
   const tokens = new Set(normalised.split(' '));
+  if (tokens.size > 5) return null;
+
   let best: { key: string; score: number } | null = null;
   for (const [alias, key] of Object.entries(ATTRIBUTE_ALIAS_INDEX)) {
     const aliasTokens = alias.split(' ');
     if (aliasTokens.length < 2) continue;
     const hits = aliasTokens.filter((t) => tokens.has(t)).length;
     const score = hits / Math.max(aliasTokens.length, tokens.size);
-    if (hits === aliasTokens.length && (!best || score > best.score)) best = { key, score };
+    if (hits === aliasTokens.length && score >= 0.6 && (!best || score > best.score)) {
+      best = { key, score };
+    }
   }
   return best ? { key: best.key, confidence: Math.min(0.85, 0.55 + best.score * 0.3) } : null;
 }
@@ -98,7 +118,18 @@ export function isBlank(value: unknown): boolean {
   return value == null || (typeof value === 'string' && value.trim() === '');
 }
 
-export function parseValue(def: AttributeDefinition, raw: string): ParsedValue {
+export function parseValue(defOrKey: AttributeDefinition | string, raw: string): ParsedValue {
+  const def: AttributeDefinition =
+    typeof defOrKey === 'string'
+      ? ATTRIBUTE_BY_KEY[defOrKey] ?? {
+          key: defOrKey,
+          label: defOrKey,
+          group: 'other',
+          dataType: 'string',
+          unit: null,
+          aliases: [],
+        }
+      : defOrKey;
   const text = raw.trim().replace(/\s+/g, ' ');
   if (!text) return { value: '', unit: def.unit, confidence: 0 };
 
@@ -108,13 +139,43 @@ export function parseValue(def: AttributeDefinition, raw: string): ParsedValue {
     return { value: text, unit: null, confidence: 0.4, warning: 'Not a recognisable IP rating' };
   }
 
+  if (def.key === 'thermal_trip' || def.key === 'instantaneous_trip') {
+    const m = text.match(/^(\d+(?:[.,]\d+)?)(?:\s*(?:\.\.\.?|…|[-–—])\s*(\d+(?:[.,]\d+)?))?\s*(?:A|amps?)?$/i);
+    if (!m) {
+      return { value: '', unit: 'A', confidence: 0, warning: `Invalid ${def.key} value: "${text.slice(0, 40)}"` };
+    }
+    const v1 = m[1]!.replace(',', '.');
+    const v2 = m[2]?.replace(',', '.');
+    return { value: v2 ? `${v1}...${v2}` : v1, unit: 'A', confidence: 0.9 };
+  }
+
+  if (def.key === 'frame_compatibility') {
+    if (!/^[A-Z0-9]{1,4}(?:\s*,\s*[A-Z0-9]{1,4})*$/i.test(text)) {
+      return { value: '', unit: null, confidence: 0, warning: `Invalid frame compatibility value: "${text.slice(0, 40)}"` };
+    }
+    return { value: text.replace(/\s*,\s*/g, ', ').toUpperCase(), unit: null, confidence: 0.9 };
+  }
+
   if (def.key === 'poles') {
-    const numeric = text.match(/\d+/);
-    if (numeric) return { value: String(Number(numeric[0])), unit: null, confidence: 0.9 };
+    if (/\d+[.,]\d+/.test(text)) {
+      return { value: '', unit: null, confidence: 0, warning: 'Poles must be a whole integer (1–4), not a decimal measurement' };
+    }
+    const explicitPoleMatch = text.match(/^(?:([1-4])\s*(?:P(?:\s*\+\s*N)?|poles?)?|([1-4])\s*(?:-|\s*)poles?\b.*)$/i);
+    if (explicitPoleMatch) {
+      const val = explicitPoleMatch[1] ?? explicitPoleMatch[2];
+      return { value: String(Number(val)), unit: null, confidence: 0.9 };
+    }
+    const polePhraseMatch = text.match(/\b([1-4])\s*(?:-|\s*)?poles?\b/i);
+    if (polePhraseMatch && text.split(/\s+/).length <= 6) {
+      return { value: String(Number(polePhraseMatch[1])), unit: null, confidence: 0.85 };
+    }
     const named: Record<string, number> = { single: 1, one: 1, two: 2, three: 3, four: 4, fourpole: 4 };
-    const word = Object.keys(named).find((w) => text.toLowerCase().includes(w));
-    if (word) return { value: String(named[word]), unit: null, confidence: 0.7 };
-    return { value: text, unit: null, confidence: 0.4, warning: 'Poles could not be parsed as a number' };
+    const lower = text.toLowerCase();
+    const word = Object.keys(named).find((w) => new RegExp(`\\b${w}\\b`).test(lower));
+    if (word && (text.split(/\s+/).length <= 5 || /\bpole/i.test(lower))) {
+      return { value: String(named[word]), unit: null, confidence: 0.75 };
+    }
+    return { value: '', unit: null, confidence: 0, warning: 'Poles could not be parsed as a valid pole count (1–4)' };
   }
 
   if (def.dataType === 'boolean') {
@@ -125,14 +186,17 @@ export function parseValue(def: AttributeDefinition, raw: string): ParsedValue {
 
   if (def.dataType !== 'number') {
     if (def.key === 'dimensions') {
-      const dims = text.match(/(\d+(?:[.,]\d+)?)\s*[x×*]\s*(\d+(?:[.,]\d+)?)\s*[x×*]\s*(\d+(?:[.,]\d+)?)/i);
+      const dims = text.match(/(\d+(?:[.,]\d+)?)\s*[x×*]\s*(\d+(?:[.,]\d+)?)(?:\s*[x×*]\s*(\d+(?:[.,]\d+)?))?/i);
       if (dims) {
         return {
-          value: `${cleanNumber(dims[1]!)} x ${cleanNumber(dims[2]!)} x ${cleanNumber(dims[3]!)}`,
+          value: dims[3]
+            ? `${cleanNumber(dims[1]!)} x ${cleanNumber(dims[2]!)} x ${cleanNumber(dims[3]!)}`
+            : `${cleanNumber(dims[1]!)} x ${cleanNumber(dims[2]!)}`,
           unit: 'mm',
           confidence: 0.9,
         };
       }
+      return { value: '', unit: def.unit, confidence: 0, warning: 'Dimensions must contain numeric measurements (e.g. WxHxD)' };
     }
     return { value: text, unit: def.unit, confidence: text.length > 200 ? 0.6 : 0.9 };
   }
@@ -144,26 +208,58 @@ export function parseValue(def: AttributeDefinition, raw: string): ParsedValue {
     return { value: '', unit: def.unit, confidence: 0, warning: 'No numeric value found in the source cell' };
   }
 
-  // Guard against dimension strings landing in a single-value numeric field.
-  const value = numberMatch[0].replace(/\s/g, '');
-  const unitMatch = text
+  const rawNumber = (numberMatch[1] ?? numberMatch[0]).replace(/\s/g, '');
+  // Check if the text describes a range (e.g. "-35 °C to -25 °C", "-35 ... -25", "between -35 and -25")
+  const rangeMatch = text.match(
+    /(?:between\s+)?(-?\d+(?:[.,]\d+)?)\s*(?:°?[a-z%²µ]+)?\s*(?:to|and|\.\.\.?|~|\s+[-–—]\s+)\s*([+]?-?\d+(?:[.,]\d+)?)/i,
+  );
+  let value = rawNumber;
+  if (rangeMatch) {
+    const r1 = cleanNumber(rangeMatch[1]!);
+    const r2 = cleanNumber(rangeMatch[2]!);
+    if (Number.isFinite(r1) && Number.isFinite(r2)) {
+      // If this is a negative range (e.g. -35 to -25 °C), ensure value is strictly negative (lower bound)
+      // and cannot be converted to a positive number.
+      if (r1 < 0 && r2 < 0) {
+        value = String(Math.min(r1, r2));
+      } else {
+        value = String(r1);
+      }
+    }
+  }
+
+  const pairedUnitMatch = text
     .toLowerCase()
     .replace(/,/g, '.')
-    .match(/(?:^|[^a-z])(ma|ka|kv|mv|kw|khz|mm2|mm²|mm|cm|kg|gr|lbs|lb|g|a|v|w|hz|m|pcs|pc|pieces|amp|amps|ampere|amperes|volt|volts|watt|watts|months)(?:$|[^a-z])/i);
+    .match(
+      /(?:^|[\s(:=~])(-?\d+(?:\.\d+)?)\s*(ma|ka|kv|mv|kw|khz|mm2|mm²|mm|cm|inches|inch|in|kg|gr|lbs|lb|g|a|v|w|hz|m|pcs|pc|pieces|amp|amps|ampere|amperes|volt|volts|watt|watts|months|°c|°f|k)(?:$|[^a-z0-9])/i,
+    );
+
+  const unitMatch = pairedUnitMatch
+    ? [pairedUnitMatch[0], pairedUnitMatch[2]]
+    : text
+        .toLowerCase()
+        .replace(/,/g, '.')
+        .match(
+          /(?:^|[^a-z0-9])(ma|ka|kv|mv|kw|khz|mm2|mm²|mm|cm|inches|inch|kg|gr|lbs|lb|g|a|v|w|hz|m|pcs|pc|pieces|amp|amps|ampere|amperes|volt|volts|watt|watts|months|°c|°f|k)(?:$|[^a-z0-9])/i,
+        );
   const unitToken = unitMatch?.[1]?.toLowerCase() ?? null;
+  if (pairedUnitMatch?.[1] && !rangeMatch) {
+    value = pairedUnitMatch[1];
+  }
 
   if (unitToken && UNIT_TABLE[unitToken]) {
     const entry = UNIT_TABLE[unitToken]!;
     const numeric = cleanNumber(value);
     if (!Number.isFinite(numeric)) {
-      return { value, unit: def.unit, confidence: 0.4, warning: 'Could not parse number' };
+      return { value: '', unit: def.unit, confidence: 0, warning: 'Could not parse number' };
     }
     const target = def.unit ? CANONICAL_UNITS[def.unit] : null;
     if (!target) {
       return { value: String(round(numeric)), unit: def.unit, confidence: 0.7 };
     }
     if (target.dimension !== entry.dimension) {
-      return { value, unit: def.unit, confidence: 0.5, warning: `Unit "${unitToken}" is not a ${target.dimension} unit` };
+      return { value: '', unit: def.unit, confidence: 0, warning: `Unit "${unitToken}" is not a ${target.dimension} unit` };
     }
     const converted = round((numeric * entry.toBase) / target.factor);
     const canonicalUnit = def.unit as string;
@@ -184,6 +280,16 @@ export function parseValue(def: AttributeDefinition, raw: string): ParsedValue {
   const countLike = def.unit === 'pcs' || def.unit === 'months';
   if (countLike && /^\d+$/.test(value)) {
     return { value, unit: def.unit, confidence: 0.85 };
+  }
+
+  // If the cell contains only a number (e.g. spreadsheet column where header declared unit):
+  if (/^\s*-?\d+(?:[.,]\d+)?\s*$/.test(text)) {
+    return { value, unit: def.unit, confidence: 0.75, warning: def.unit ? `No unit found; assumed ${def.unit}` : undefined };
+  }
+
+  // If there are descriptive English words and no unit was found, do not fabricate an assumed unit on isolated numbers
+  if (!unitToken && /[a-z]{3,}/i.test(text)) {
+    return { value: '', unit: def.unit, confidence: 0, warning: 'No recognized unit found in descriptive text' };
   }
 
   return { value, unit: def.unit, confidence: 0.62, warning: def.unit ? `No unit found; assumed ${def.unit}` : undefined };

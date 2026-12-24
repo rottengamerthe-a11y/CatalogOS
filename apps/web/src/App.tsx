@@ -5,6 +5,7 @@ import { Spinner } from './components/ui';
 import { useAuth } from './lib/auth';
 import LoginPage from './pages/LoginPage';
 import RegisterPage from './pages/RegisterPage';
+import AcceptInvitePage from './pages/AcceptInvitePage';
 import DashboardPage from './pages/DashboardPage';
 import ProjectsPage from './pages/ProjectsPage';
 import ProjectPage from './pages/ProjectPage';
@@ -12,6 +13,7 @@ import ProductsPage from './pages/ProductsPage';
 import ProductDetailPage from './pages/ProductDetailPage';
 import ValidationPage from './pages/ValidationPage';
 import ClassificationPage from './pages/ClassificationPage';
+import CategoriesPage from './pages/CategoriesPage';
 import ExportsPage from './pages/ExportsPage';
 import OnboardingPage from './pages/OnboardingPage';
 import SettingsPage from './pages/SettingsPage';
@@ -65,6 +67,8 @@ export default function App() {
           </PublicOnly>
         }
       />
+      {/* Public by design: both signed-in and signed-out users must reach invitation links. */}
+      <Route path="/accept-invite" element={<AcceptInvitePage />} />
       <Route
         element={
           <RequireAuth>
@@ -80,6 +84,7 @@ export default function App() {
         <Route path="projects/:projectId/validation" element={<ValidationPage />} />
         <Route path="projects/:projectId/classification" element={<ClassificationPage />} />
         <Route path="projects/:projectId/exports" element={<ExportsPage />} />
+        <Route path="categories" element={<CategoriesPage />} />
         <Route path="onboarding" element={<OnboardingPage />} />
         <Route path="settings" element={<SettingsPage />} />
         <Route

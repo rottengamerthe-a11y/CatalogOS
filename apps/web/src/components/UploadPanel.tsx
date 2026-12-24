@@ -2,12 +2,13 @@ import { useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, FileSpreadsheet, FileText, FileUp, UploadCloud, X } from 'lucide-react';
 import type { UploadedFile } from '@catalogos/shared';
-import { api } from '@/lib/api';
+import { uploadWithProgress } from '@/lib/api';
 import { cn, formatBytes } from '@/lib/format';
 import { toast } from '@/lib/toast';
 import { Button } from './ui';
 
-const ACCEPT = '.xlsx,.xls,.csv,.pdf,.zip';
+const ACCEPT = '.pdf,.xlsx,.xls,.csv';
+const SUPPORTED = ['pdf', 'xlsx', 'xls', 'csv'];
 const MAX_MB = 50;
 
 export function UploadPanel({ projectId, compact = false }: { projectId: string; compact?: boolean }) {
@@ -16,14 +17,17 @@ export function UploadPanel({ projectId, compact = false }: { projectId: string;
   const [dragging, setDragging] = useState(false);
   const [selected, setSelected] = useState<File[]>([]);
   const [rejected, setRejected] = useState<{ fileName: string; reason: string }[]>([]);
+  const [progress, setProgress] = useState(0);
 
   const upload = useMutation({
     mutationFn: async (files: File[]) => {
       const form = new FormData();
       for (const file of files) form.append('files', file);
-      return api<{ files: UploadedFile[]; rejected: { fileName: string; reason: string }[] }>(
+      setProgress(0);
+      return uploadWithProgress<{ files: UploadedFile[]; rejected: { fileName: string; reason: string }[] }>(
         `/api/projects/${projectId}/files`,
-        { method: 'POST', form },
+        form,
+        (event) => setProgress(event.percent),
       );
     },
     onSuccess: (result) => {
@@ -32,7 +36,7 @@ export function UploadPanel({ projectId, compact = false }: { projectId: string;
       if (result.files.length > 0) {
         toast.success(
           `${result.files.length} file${result.files.length === 1 ? '' : 's'} uploaded`,
-          'Extraction is running in the background. Status updates automatically.',
+          'Document processing is running in the background. Status updates automatically.',
         );
       }
       queryClient.invalidateQueries({ queryKey: ['files', projectId] });
@@ -43,6 +47,7 @@ export function UploadPanel({ projectId, compact = false }: { projectId: string;
       queryClient.invalidateQueries({ queryKey: ['usage'] });
     },
     onError: (error: Error) => toast.error('Upload failed', error.message),
+    onSettled: () => setProgress(0),
   });
 
   const addFiles = (list: FileList | null) => {
@@ -51,7 +56,7 @@ export function UploadPanel({ projectId, compact = false }: { projectId: string;
     const problems: { fileName: string; reason: string }[] = [];
     for (const file of Array.from(list)) {
       const extension = file.name.split('.').pop()?.toLowerCase() ?? '';
-      if (!['xlsx', 'xls', 'csv', 'pdf', 'zip'].includes(extension)) {
+      if (!SUPPORTED.includes(extension)) {
         problems.push({ fileName: file.name, reason: `Unsupported .${extension} file` });
         continue;
       }
@@ -106,7 +111,7 @@ export function UploadPanel({ projectId, compact = false }: { projectId: string;
         <div className="text-[13px] font-medium text-ink">
           Drop catalogue files here, or <span className="text-accent underline decoration-accent/30 underline-offset-2">browse</span>
         </div>
-        <div className="mt-1 text-2xs text-muted">XLSX, CSV, PDF or ZIP · up to {MAX_MB} MB per file · 25 files at a time</div>
+        <div className="mt-1 text-2xs text-muted">PDF, XLSX, XLS or CSV · up to {MAX_MB} MB per file · 25 files at a time</div>
       </div>
 
       {selected.length > 0 && (
@@ -149,6 +154,14 @@ export function UploadPanel({ projectId, compact = false }: { projectId: string;
               Upload and process
             </Button>
           </div>
+          {upload.isPending && (
+            <div className="border-t border-line px-3 py-2">
+              <div className="h-1 overflow-hidden rounded-full bg-ink/[0.07]">
+                <div className="h-full bg-accent transition-[width]" style={{ width: `${progress}%` }} />
+              </div>
+              <div className="mt-1 font-mono text-[10px] text-muted">Uploading · {progress}%</div>
+            </div>
+          )}
         </div>
       )}
 

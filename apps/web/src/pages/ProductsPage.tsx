@@ -8,22 +8,27 @@ import {
   Boxes,
   CheckCheck,
   ChevronRight,
+  FileDown,
+  FolderTree,
   Search,
+  Tag,
   Tags,
   Trash2,
   X,
 } from 'lucide-react';
-import type { CatalogueProject, Product, ProductStatus } from '@catalogos/shared';
+import { NAME_RESOLUTION_STATUSES, type CatalogueProject, type CategoryTreeNode, type Product, type ProductStatus } from '@catalogos/shared';
 import { api } from '@/lib/api';
 import { cn, formatRelative } from '@/lib/format';
+import { getNameResolutionMeta } from '@/lib/identity';
 import { toast } from '@/lib/toast';
-import type { ProductListResponse } from '@/lib/types';
+import type { CategoryTreeResponse, ProductListResponse } from '@/lib/types';
 import {
   Badge,
   Button,
   Card,
   ConfirmDialog,
   EmptyState,
+  Field,
   Input,
   Modal,
   PageHeader,
@@ -37,6 +42,20 @@ const PAGE_SIZE = 25;
 
 type SortKey = 'sku' | 'name' | 'category' | 'status' | 'completeness' | 'updatedAt' | 'openIssues';
 
+interface FlatCategory {
+  node: CategoryTreeNode;
+  depth: number;
+}
+
+function flattenCategories(nodes: CategoryTreeNode[], depth = 0): FlatCategory[] {
+  const rows: FlatCategory[] = [];
+  for (const node of nodes) {
+    rows.push({ node, depth });
+    rows.push(...flattenCategories(node.children, depth + 1));
+  }
+  return rows;
+}
+
 export default function ProductsPage() {
   const { projectId = '' } = useParams();
   const [params, setParams] = useSearchParams();
@@ -45,8 +64,13 @@ export default function ProductsPage() {
   const search = params.get('search') ?? '';
   const status = params.get('status') ?? '';
   const category = params.get('category') ?? '';
+  const categoryId = params.get('categoryId') ?? '';
+  const productFamily = params.get('productFamily') ?? '';
+  const nameResolutionStatus = params.get('nameResolutionStatus') ?? '';
   const issue = params.get('issue') ?? '';
   const classification = params.get('classification') ?? '';
+  const evidence = params.get('evidence') ?? '';
+  const duplicate = params.get('duplicate') ?? '';
   const sort = (params.get('sort') as SortKey | null) ?? 'updatedAt';
   const direction = params.get('direction') === 'asc' ? 'asc' : 'desc';
   const page = Math.max(1, Number(params.get('page')) || 1);
@@ -55,6 +79,9 @@ export default function ProductsPage() {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [bulkValueOpen, setBulkValueOpen] = useState(false);
   const [bulkValue, setBulkValue] = useState('');
+  const [bulkCategoryId, setBulkCategoryId] = useState('');
+  const [bulkBrandOpen, setBulkBrandOpen] = useState(false);
+  const [bulkBrand, setBulkBrand] = useState('');
   const [deleteOpen, setDeleteOpen] = useState(false);
 
   useEffect(() => setSearchDraft(search), [search]);
@@ -82,19 +109,30 @@ export default function ProductsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchDraft]);
 
+  const { data: categoryTree } = useQuery({
+    queryKey: ['categories'],
+    queryFn: () => api<CategoryTreeResponse>('/api/categories'),
+  });
+  const categoryOptions = useMemo(() => flattenCategories(categoryTree?.items ?? []), [categoryTree]);
+
   const query = useMemo(() => {
     const searchParams = new URLSearchParams();
     if (search) searchParams.set('search', search);
     if (status) searchParams.set('status', status);
     if (category) searchParams.set('category', category);
+    if (categoryId) searchParams.set('categoryId', categoryId);
+    if (productFamily) searchParams.set('productFamily', productFamily);
+    if (nameResolutionStatus) searchParams.set('nameResolutionStatus', nameResolutionStatus);
     if (issue) searchParams.set('issue', issue);
     if (classification) searchParams.set('classification', classification);
+    if (evidence) searchParams.set('evidence', evidence);
+    if (duplicate) searchParams.set('duplicate', duplicate);
     searchParams.set('sort', sort);
     searchParams.set('direction', direction);
     searchParams.set('page', String(page));
     searchParams.set('pageSize', String(PAGE_SIZE));
     return searchParams.toString();
-  }, [search, status, category, issue, classification, sort, direction, page]);
+  }, [search, status, category, categoryId, productFamily, nameResolutionStatus, issue, classification, evidence, duplicate, sort, direction, page]);
 
   const { data: project } = useQuery({
     queryKey: ['project', projectId],
@@ -109,7 +147,9 @@ export default function ProductsPage() {
   });
 
   const items = data?.items ?? [];
-  const filtersActive = Boolean(search || status || category || issue || classification);
+  const filtersActive = Boolean(
+    search || status || category || categoryId || productFamily || nameResolutionStatus || issue || classification || evidence || duplicate,
+  );
   const allOnPageSelected = items.length > 0 && items.every((item) => selected.has(item.id));
 
   const refresh = () => {
@@ -122,7 +162,7 @@ export default function ProductsPage() {
   };
 
   const bulk = useMutation({
-    mutationFn: (input: { action: string; value?: string }) =>
+    mutationFn: (input: { action: string; value?: string; categoryId?: string | null }) =>
       api<{ updated: number; skipped: number }>('/api/products/bulk', {
         method: 'POST',
         body: { productIds: [...selected], ...input },
@@ -135,6 +175,9 @@ export default function ProductsPage() {
       setSelected(new Set());
       setBulkValueOpen(false);
       setBulkValue('');
+      setBulkCategoryId('');
+      setBulkBrandOpen(false);
+      setBulkBrand('');
       setDeleteOpen(false);
       refresh();
     },
@@ -249,10 +292,50 @@ export default function ProductsPage() {
             ))}
           </Select>
           <Select value={category} onChange={(event) => updateParam('category', event.target.value)} className="h-8 w-auto text-[13px]" aria-label="Filter by category">
-            <option value="">All categories</option>
+            <option value="">All category text</option>
             {(data?.categories ?? []).map((value) => (
               <option key={value} value={value}>
                 {value}
+              </option>
+            ))}
+          </Select>
+          <Select
+            value={categoryId}
+            onChange={(event) => updateParam('categoryId', event.target.value)}
+            className="h-8 w-auto text-[13px]"
+            aria-label="Filter by structured category"
+          >
+            <option value="">All taxonomy categories</option>
+            {categoryOptions.map(({ node, depth }) => (
+              <option key={node.id} value={node.id}>
+                {'— '.repeat(depth)}
+                {node.name}
+              </option>
+            ))}
+          </Select>
+          <Select
+            value={productFamily}
+            onChange={(event) => updateParam('productFamily', event.target.value)}
+            className="h-8 w-auto text-[13px]"
+            aria-label="Filter by product family"
+          >
+            <option value="">All product families</option>
+            {(data?.productFamilies ?? []).map((value) => (
+              <option key={value} value={value}>
+                {value}
+              </option>
+            ))}
+          </Select>
+          <Select
+            value={nameResolutionStatus}
+            onChange={(event) => updateParam('nameResolutionStatus', event.target.value)}
+            className="h-8 w-auto text-[13px]"
+            aria-label="Filter by identity status"
+          >
+            <option value="">All identity states</option>
+            {NAME_RESOLUTION_STATUSES.map((value) => (
+              <option key={value} value={value}>
+                {getNameResolutionMeta(value).label}
               </option>
             ))}
           </Select>
@@ -273,6 +356,19 @@ export default function ProductsPage() {
             <option value="suggested">Suggested</option>
             <option value="approved">Approved</option>
           </Select>
+          <Select value={evidence} onChange={(event) => updateParam('evidence', event.target.value)} className="h-8 w-auto text-[13px]" aria-label="Filter by evidence">
+            <option value="">Any evidence</option>
+            <option value="verified">Verified evidence</option>
+            <option value="unverified">Needs review</option>
+            <option value="conflict">Conflicting values</option>
+            <option value="approved">Approved evidence</option>
+            <option value="rejected">Rejected evidence</option>
+            <option value="missing">Missing required</option>
+          </Select>
+          <Select value={duplicate} onChange={(event) => updateParam('duplicate', event.target.value)} className="h-8 w-auto text-[13px]" aria-label="Filter by duplicates">
+            <option value="">Any duplicate state</option>
+            <option value="potential">Possible duplicates</option>
+          </Select>
         </div>
 
         {selected.size > 0 && (
@@ -285,9 +381,17 @@ export default function ProductsPage() {
               <Button size="sm" variant="secondary" onClick={() => bulk.mutate({ action: 'reject' })} disabled={bulk.isPending}>
                 Reject
               </Button>
-              <Button size="sm" variant="secondary" onClick={() => setBulkValueOpen(true)} disabled={bulk.isPending}>
+              <Button size="sm" variant="secondary" icon={<FolderTree className="h-3.5 w-3.5" />} onClick={() => setBulkValueOpen(true)} disabled={bulk.isPending}>
                 Set category
               </Button>
+              <Button size="sm" variant="secondary" icon={<Tag className="h-3.5 w-3.5" />} onClick={() => setBulkBrandOpen(true)} disabled={bulk.isPending}>
+                Set brand
+              </Button>
+              <Link to={`${base}/exports?productIds=${[...selected].join(',')}`}>
+                <Button size="sm" variant="secondary" icon={<FileDown className="h-3.5 w-3.5" />}>
+                  Export selection
+                </Button>
+              </Link>
               <Button size="sm" variant="ghost" onClick={() => setSelected(new Set())}>
                 Clear
               </Button>
@@ -327,7 +431,7 @@ export default function ProductsPage() {
           />
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[1040px] border-collapse text-left">
+            <table className="w-full min-w-[1160px] border-collapse text-left">
               <thead>
                 <tr className="border-b border-line bg-paper/60">
                   <th className="w-9 px-3 py-2">
@@ -345,6 +449,7 @@ export default function ProductsPage() {
                   <SortHeader label="Status" sortKey="status" current={sort} direction={direction} onSort={changeSort} />
                   <SortHeader label="Completeness" sortKey="completeness" current={sort} direction={direction} onSort={changeSort} />
                   <SortHeader label="Issues" sortKey="openIssues" current={sort} direction={direction} onSort={changeSort} />
+                  <th className="px-3 py-2 font-mono text-[10px] uppercase tracking-[0.12em] text-muted">Evidence</th>
                   <th className="px-3 py-2 font-mono text-[10px] uppercase tracking-[0.12em] text-muted">Classification</th>
                   <SortHeader label="Updated" sortKey="updatedAt" current={sort} direction={direction} onSort={changeSort} />
                   <th className="w-8 px-3 py-2" />
@@ -373,7 +478,15 @@ export default function ProductsPage() {
                         <Link to={`${base}/products/${product.id}`} className="block truncate text-[13px] font-medium text-ink hover:text-accent">
                           {product.name}
                         </Link>
-                        <div className="mt-0.5 flex items-center gap-1.5 text-[10px] text-muted">
+                        <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] text-muted">
+                          <Badge tone={getNameResolutionMeta(product.nameResolutionStatus).tone} className="px-1 py-0 text-[10px] leading-3.5">
+                            {getNameResolutionMeta(product.nameResolutionStatus).compactLabel}
+                          </Badge>
+                          {product.productFamily && (
+                            <span className="truncate max-w-[140px]" title={`Family: ${product.productFamily}`}>
+                              Family: {product.productFamily}
+                            </span>
+                          )}
                           <span>{product.attributeCount} attributes</span>
                           {product.criticalIssues > 0 && (
                             <>
@@ -406,6 +519,18 @@ export default function ProductsPage() {
                             {product.openIssues}
                           </span>
                         )}
+                      </td>
+                      <td className="px-3 py-2.5">
+                        <div className="flex flex-wrap items-center gap-1">
+                          {product.evidence.conflict > 0 && <Badge tone="danger">{product.evidence.conflict} conflict</Badge>}
+                          {product.evidence.unverified > 0 && <Badge tone="warning">{product.evidence.unverified} review</Badge>}
+                          {product.evidence.conflict === 0 && product.evidence.unverified === 0 && product.evidence.verified > 0 && (
+                            <Badge tone="info">{product.evidence.verified} verified</Badge>
+                          )}
+                          {product.evidence.missing > 0 && <Badge tone="warning">{product.evidence.missing} missing</Badge>}
+                          {product.evidence.potentialDuplicate && <Badge tone="warning">duplicate?</Badge>}
+                          {product.evidence.extractionMethods.includes('ai') && <Badge tone="accent">AI</Badge>}
+                        </div>
                       </td>
                       <td className="px-3 py-2.5">
                         {product.classificationCode ? (
@@ -449,7 +574,7 @@ export default function ProductsPage() {
         open={bulkValueOpen}
         onClose={() => setBulkValueOpen(false)}
         title="Set category for selected products"
-        description="Use the manufacturer's category naming. All selected products receive the same value."
+        description="Link the selection to a structured taxonomy category. The manufacturer's wording can be kept separately and is never overwritten unless you supply new text."
         footer={
           <>
             <Button variant="ghost" onClick={() => setBulkValueOpen(false)}>
@@ -457,21 +582,74 @@ export default function ProductsPage() {
             </Button>
             <Button
               variant="dark"
-              disabled={!bulkValue.trim()}
+              disabled={!bulkCategoryId && !bulkValue.trim()}
               loading={bulk.isPending}
-              onClick={() => bulk.mutate({ action: 'set_category', value: bulkValue.trim() })}
+              onClick={() =>
+                bulk.mutate({
+                  action: 'set_category',
+                  categoryId: bulkCategoryId || null,
+                  value: bulkValue.trim() || undefined,
+                })
+              }
             >
               Apply to {selected.size} product{selected.size === 1 ? '' : 's'}
             </Button>
           </>
         }
       >
-        <Input
-          value={bulkValue}
-          onChange={(event) => setBulkValue(event.target.value)}
-          placeholder="e.g. Miniature circuit breakers"
-          aria-label="Category value"
-        />
+        <div className="space-y-3">
+          <Field label="Structured category" htmlFor="bulk-category-id" hint="Clear the selection to detach the structured category.">
+            <Select id="bulk-category-id" value={bulkCategoryId} onChange={(event) => setBulkCategoryId(event.target.value)}>
+              <option value="">No structured category</option>
+              {categoryOptions.map(({ node, depth }) => (
+                <option key={node.id} value={node.id}>
+                  {'— '.repeat(depth)}
+                  {node.name}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field label="Manufacturer category text" htmlFor="bulk-category-text" hint="Optional. Leave empty to use the structured category name.">
+            <Input
+              id="bulk-category-text"
+              value={bulkValue}
+              onChange={(event) => setBulkValue(event.target.value)}
+              placeholder="e.g. Miniature circuit breakers"
+            />
+          </Field>
+        </div>
+      </Modal>
+
+      <Modal
+        open={bulkBrandOpen}
+        onClose={() => setBulkBrandOpen(false)}
+        title="Set brand for selected products"
+        description="The brand is a canonical field. The change is recorded in the audit log for every affected product."
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setBulkBrandOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              variant="dark"
+              disabled={!bulkBrand.trim()}
+              loading={bulk.isPending}
+              onClick={() => bulk.mutate({ action: 'set_brand', value: bulkBrand.trim() })}
+            >
+              Apply to {selected.size} product{selected.size === 1 ? '' : 's'}
+            </Button>
+          </>
+        }
+      >
+        <Field label="Brand" required htmlFor="bulk-brand">
+          <Input
+            id="bulk-brand"
+            value={bulkBrand}
+            onChange={(event) => setBulkBrand(event.target.value)}
+            placeholder="e.g. Schneider Electric"
+            autoFocus
+          />
+        </Field>
       </Modal>
 
       <ConfirmDialog

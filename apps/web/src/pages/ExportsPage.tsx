@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
@@ -10,17 +10,19 @@ import {
   FileDown,
   FileSpreadsheet,
   FileText,
+  FolderTree,
   Layers,
   Plus,
   Settings2,
   ShieldCheck,
   Trash2,
+  X,
 } from 'lucide-react';
-import type { CatalogueProject, ExportFormat, ExportJob, ExportTemplate } from '@catalogos/shared';
+import type { CatalogueProject, CategoryTreeNode, ExportFormat, ExportJob, ExportTemplate } from '@catalogos/shared';
 import { api, ApiError } from '@/lib/api';
 import { cn, formatDateTime, formatRelative } from '@/lib/format';
 import { toast } from '@/lib/toast';
-import type { DashboardResponse, ExportError } from '@/lib/types';
+import type { CategoryTreeResponse, DashboardResponse, ExportError } from '@/lib/types';
 import {
   Badge,
   Button,
@@ -32,9 +34,24 @@ import {
   Input,
   Modal,
   PageHeader,
+  Select,
   Skeleton,
   StatusPill,
 } from '@/components/ui';
+
+interface FlatCategory {
+  node: CategoryTreeNode;
+  depth: number;
+}
+
+function flattenCategories(nodes: CategoryTreeNode[], depth = 0): FlatCategory[] {
+  const rows: FlatCategory[] = [];
+  for (const node of nodes) {
+    rows.push({ node, depth });
+    rows.push(...flattenCategories(node.children, depth + 1));
+  }
+  return rows;
+}
 
 const FORMATS: { value: ExportFormat; label: string; detail: string; icon: typeof FileSpreadsheet }[] = [
   { value: 'xlsx', label: 'Excel workbook', detail: 'Distributor price list, one sheet', icon: FileSpreadsheet },
@@ -45,6 +62,8 @@ const FORMATS: { value: ExportFormat; label: string; detail: string; icon: typeo
 const TEMPLATE_COLUMNS: { column: string; source: string; attributeKey?: string; label: string }[] = [
   { column: 'SKU', source: 'field', attributeKey: 'sku', label: 'Manufacturer part number' },
   { column: 'Product name', source: 'field', attributeKey: 'name', label: 'Product name' },
+  { column: 'Product family', source: 'field', attributeKey: 'product_family', label: 'Product family' },
+  { column: 'Name resolution status', source: 'field', attributeKey: 'name_resolution_status', label: 'Name resolution status' },
   { column: 'Description', source: 'field', attributeKey: 'description', label: 'Long description' },
   { column: 'Brand', source: 'field', attributeKey: 'brand', label: 'Brand' },
   { column: 'Category', source: 'field', attributeKey: 'category', label: 'Category' },
@@ -55,8 +74,18 @@ const TEMPLATE_COLUMNS: { column: string; source: string; attributeKey?: string;
 
 export default function ExportsPage() {
   const { projectId = '' } = useParams();
+  const [params, setParams] = useSearchParams();
   const queryClient = useQueryClient();
+  const selectedProductIds = useMemo(
+    () =>
+      (params.get('productIds') ?? '')
+        .split(',')
+        .map((value) => value.trim())
+        .filter(Boolean),
+    [params],
+  );
   const [format, setFormat] = useState<ExportFormat>('xlsx');
+  const [categoryId, setCategoryId] = useState(() => params.get('categoryId') ?? '');
   const [templateId, setTemplateId] = useState('');
   const [templateOpen, setTemplateOpen] = useState(false);
   const [templateName, setTemplateName] = useState('');
@@ -83,6 +112,12 @@ export default function ExportsPage() {
     queryFn: () => api<ExportTemplate[]>('/api/export-templates'),
   });
 
+  const { data: categoryTree } = useQuery({
+    queryKey: ['categories'],
+    queryFn: () => api<CategoryTreeResponse>('/api/categories'),
+  });
+  const categoryOptions = useMemo(() => flattenCategories(categoryTree?.items ?? []), [categoryTree]);
+
   const { data: exports, isLoading } = useQuery({
     queryKey: ['exports', projectId],
     queryFn: () => api<ExportJob[]>(`/api/exports?projectId=${projectId}`),
@@ -95,10 +130,21 @@ export default function ExportsPage() {
     mutationFn: () =>
       api<ExportJob & { message: string }>('/api/exports', {
         method: 'POST',
-        body: { projectId, format, templateId: templateId || null },
+        body: {
+          projectId,
+          format,
+          templateId: templateId || null,
+          ...(selectedProductIds.length > 0 ? { productIds: selectedProductIds } : {}),
+          ...(categoryId ? { filters: { categoryId } } : {}),
+        },
       }),
     onSuccess: (job) => {
-      toast.success('Export generated', job.message);
+      toast.success(
+        'Export generated',
+        selectedProductIds.length > 0
+          ? `${job.productCount} of ${selectedProductIds.length} selected product(s) passed the publishing gate.`
+          : job.message,
+      );
       queryClient.invalidateQueries({ queryKey: ['exports', projectId] });
       queryClient.invalidateQueries({ queryKey: ['dashboard'] });
       queryClient.invalidateQueries({ queryKey: ['audit'] });
@@ -170,6 +216,12 @@ export default function ExportsPage() {
   const recent = exports ?? [];
   const blockedCount = recent.filter((job) => job.status === 'failed').length;
 
+  const clearSelection = () => {
+    const next = new URLSearchParams(params);
+    next.delete('productIds');
+    setParams(next, { replace: true });
+  };
+
   const mappingPreview = useMemo(
     () => activeTemplate?.mapping.map((entry) => entry.column) ?? ['SKU', 'Product name', 'Description', 'Brand', 'Category', 'ETIM class', 'Specifications', 'Status'],
     [activeTemplate],
@@ -187,7 +239,7 @@ export default function ExportsPage() {
           </span>
         }
         title="Publishing and exports"
-        description="Generated files only contain approved products, approved attributes and approved classifications. Products with open critical issues are excluded and listed in a downloadable validation report."
+        description="Generated files only contain approved products, approved attributes and approved classifications. A product with an open critical issue, an unresolved source conflict, an unapproved technical attribute or unverified attribute evidence is blocked and listed in a downloadable validation report."
         actions={
           <>
             <Button variant="secondary" icon={<Settings2 className="h-4 w-4" />} onClick={() => setTemplateOpen(true)}>
@@ -214,9 +266,29 @@ export default function ExportsPage() {
                 {blockedCount} blocked export{blockedCount === 1 ? '' : 's'}
               </Badge>
             )}
+            {selectedProductIds.length > 0 && (
+              <Badge tone="info" dot>
+                {selectedProductIds.length} selected product{selectedProductIds.length === 1 ? '' : 's'}
+              </Badge>
+            )}
           </>
         }
       />
+
+      {selectedProductIds.length > 0 && (
+        <Callout
+          tone="info"
+          title={`Exporting a selection of ${selectedProductIds.length} product${selectedProductIds.length === 1 ? '' : 's'}`}
+          className="mb-3"
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <span>Only the selected records are considered. The full catalogue is not included.</span>
+            <button onClick={clearSelection} className="inline-flex items-center gap-1 font-medium text-accent hover:underline">
+              <X className="h-3 w-3" /> Use the full catalogue instead
+            </button>
+          </div>
+        </Callout>
+      )}
 
       <div className="grid gap-3 lg:grid-cols-[1.5fr_1fr]">
         <Card>
@@ -281,6 +353,31 @@ export default function ExportsPage() {
               </div>
             </Field>
 
+            <Field
+              label="Catalogue scope"
+              hint={
+                selectedProductIds.length > 0
+                  ? 'A product selection is active; clear it to export by category.'
+                  : 'Limit the export to one structured category, or export the whole catalogue.'
+              }
+              htmlFor="export-category"
+            >
+              <Select
+                id="export-category"
+                value={categoryId}
+                onChange={(event) => setCategoryId(event.target.value)}
+                disabled={selectedProductIds.length > 0}
+              >
+                <option value="">Entire catalogue</option>
+                {categoryOptions.map(({ node, depth }) => (
+                  <option key={node.id} value={node.id}>
+                    {'— '.repeat(depth)}
+                    {node.name}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+
             <div className="rounded-sm border border-line bg-paper/60 px-3 py-2.5">
               <div className="flex items-center justify-between gap-2">
                 <div className="label-mono flex items-center gap-1.5">
@@ -319,7 +416,9 @@ export default function ExportsPage() {
               {[
                 { label: 'Product status is approved', ok: approved > 0, value: `${approved} approved` },
                 { label: 'No open critical issues', ok: (dashboard?.criticalIssues ?? 0) === 0, value: `${dashboard?.criticalIssues ?? 0} affected` },
-                { label: 'Only approved attributes included', ok: true, value: 'others omitted' },
+                { label: 'No unresolved source conflicts', ok: true, value: 'blocks product' },
+                { label: 'Technical attributes approved or rejected', ok: true, value: 'blocks product' },
+                { label: 'Attribute evidence verified', ok: true, value: 'blocks product' },
                 { label: 'Only approved classifications included', ok: true, value: 'others omitted' },
                 { label: 'Source traceability retained', ok: true, value: 'always on' },
               ].map((check) => (
@@ -557,7 +656,8 @@ export default function ExportsPage() {
       >
         <div className="space-y-3">
           <Callout tone="danger" title="Nothing passed the publishing gate">
-            Products must be approved and free of open critical issues. Resolve the findings below, then generate the export again.
+            Products must be approved, free of open critical issues and free of unresolved source conflicts. Every technical attribute must be approved or
+            rejected, and its evidence must be verified. Resolve the findings below, then generate the export again.
           </Callout>
           <div className="max-h-[300px] divide-y divide-line overflow-y-auto rounded-sm border border-line">
             {(blocked?.errors ?? []).slice(0, 100).map((error, index) => (
@@ -611,8 +711,9 @@ export default function ExportsPage() {
       <div className="mt-3 flex items-start gap-2 rounded-md border border-dashed border-line-strong bg-surface/60 px-4 py-3 text-2xs leading-5 text-muted">
         <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-signal" />
         <span>
-          Exported files contain only approved products, attributes and classifications, and only values that exist in your source documents or were verified by
-          a reviewer. Unapproved attributes and classifications are omitted, not estimated. Missing technical data is exported as an empty field.
+          Exported files contain only approved products, approved technical attributes and approved classifications. A product with an unresolved conflict, an
+          unapproved technical value or unverified evidence is blocked rather than silently exported; rejected values are omitted. Values come from your source
+          documents or a reviewer&apos;s manual entry — never estimated. Missing technical data is exported as an empty field.
         </span>
       </div>
 

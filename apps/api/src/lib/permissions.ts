@@ -11,6 +11,7 @@ import { forbidden } from './errors.js';
  */
 export type Permission =
   | 'projects:write'
+  | 'files:read'
   | 'files:write'
   | 'products:write'
   | 'products:review'
@@ -26,6 +27,7 @@ export type Permission =
 
 const EDITOR_PERMISSIONS: readonly Permission[] = [
   'projects:write',
+  'files:read',
   'files:write',
   'products:write',
   'products:review',
@@ -43,8 +45,15 @@ const ADMIN_PERMISSIONS: readonly Permission[] = [
   'customer:approve',
 ];
 
-/** Reviewers review findings; they do not publish or mutate catalogue data. */
-const REVIEWER_PERMISSIONS: readonly Permission[] = ['issues:resolve', 'classification:suggest'];
+/**
+ * Reviewers review findings and need to inspect the source documents, but they do
+ * not publish or mutate catalogue data.
+ */
+const REVIEWER_PERMISSIONS: readonly Permission[] = [
+  'files:read',
+  'issues:resolve',
+  'classification:suggest',
+];
 
 const ROLE_PERMISSIONS: Record<Role, ReadonlySet<Permission>> = {
   owner: new Set(ADMIN_PERMISSIONS),

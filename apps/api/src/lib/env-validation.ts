@@ -22,12 +22,29 @@ export interface EnvironmentInput {
   nodeEnv: string;
   authSecret: string;
   authMode: string;
+  webOrigin: string;
   supabaseUrl: string | null;
   storageDriver: string;
   supabaseServiceKey: string | null;
   aiProvider: string;
   openaiApiKey: string | null;
   anthropicApiKey: string | null;
+  dbConnectionTimeoutMs?: string | null;
+}
+
+export const DEFAULT_DB_CONNECTION_TIMEOUT_MS = 5_000;
+export const MIN_DB_CONNECTION_TIMEOUT_MS = 100;
+export const MAX_DB_CONNECTION_TIMEOUT_MS = 60_000;
+
+export function parseDbConnectionTimeoutMs(raw: string | null | undefined): number | null {
+  if (raw == null || raw.trim() === '') return DEFAULT_DB_CONNECTION_TIMEOUT_MS;
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) return null;
+  const value = Number(trimmed);
+  if (!Number.isSafeInteger(value) || value < MIN_DB_CONNECTION_TIMEOUT_MS || value > MAX_DB_CONNECTION_TIMEOUT_MS) {
+    return null;
+  }
+  return value;
 }
 
 export class EnvironmentValidationError extends Error {
@@ -47,6 +64,35 @@ const VALID_AI_PROVIDERS = ['local', 'openai', 'anthropic'];
 
 function isSupportedEnvironment(value: string): value is SupportedEnvironment {
   return (SUPPORTED_ENVIRONMENTS as readonly string[]).includes(value);
+}
+
+/**
+ * A browser `Origin` header is scheme + host + port only. Reject values that could
+ * never match (paths, queries, fragments, embedded credentials, non-HTTP schemes).
+ */
+function parseWebOrigin(value: string): URL | null {
+  try {
+    const url = new URL(value);
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+    if (url.username || url.password || url.pathname !== '/' || url.search || url.hash) return null;
+    // env.ts strips a single trailing slash; anything else must already equal its origin.
+    if (url.origin !== value) return null;
+    return url;
+  } catch {
+    return null;
+  }
+}
+
+function isLoopbackHost(hostname: string): boolean {
+  const host = hostname.toLowerCase();
+  return (
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host.startsWith('127.') ||
+    host === '0.0.0.0' ||
+    host === '::1' ||
+    host === '[::1]'
+  );
 }
 
 export function assertEnvironment(input: EnvironmentInput): void {
@@ -86,6 +132,20 @@ export function assertEnvironment(input: EnvironmentInput): void {
       problems.push('AUTH_SECRET looks like a placeholder or test value');
     }
 
+    const webOrigin = input.webOrigin?.trim() ?? '';
+    const parsedOrigin = webOrigin ? parseWebOrigin(webOrigin) : null;
+    if (!webOrigin) {
+      problems.push(
+        'WEB_ORIGIN is not set; set it to the public web origin, for example https://catalog.example.com',
+      );
+    } else if (!parsedOrigin) {
+      problems.push(
+        'WEB_ORIGIN must be an absolute http(s) origin with no path, query or trailing slash',
+      );
+    } else if (isLoopbackHost(parsedOrigin.hostname)) {
+      problems.push('WEB_ORIGIN must not point at a loopback address in staging or production');
+    }
+
     if (!VALID_STORAGE_DRIVERS.includes(input.storageDriver)) {
       problems.push('STORAGE_DRIVER must be "local" or "supabase"');
     }
@@ -101,6 +161,14 @@ export function assertEnvironment(input: EnvironmentInput): void {
     }
     if (input.aiProvider === 'anthropic' && !input.anthropicApiKey) {
       problems.push('ANTHROPIC_API_KEY is required when AI_PROVIDER=anthropic');
+    }
+  }
+
+  if (input.dbConnectionTimeoutMs !== undefined && input.dbConnectionTimeoutMs !== null && input.dbConnectionTimeoutMs.trim() !== '') {
+    if (parseDbConnectionTimeoutMs(input.dbConnectionTimeoutMs) === null) {
+      problems.push(
+        `DB_CONNECTION_TIMEOUT_MS must be an integer between ${MIN_DB_CONNECTION_TIMEOUT_MS} and ${MAX_DB_CONNECTION_TIMEOUT_MS}`,
+      );
     }
   }
 

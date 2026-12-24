@@ -4,8 +4,8 @@ import multipart from '@fastify/multipart';
 import rateLimit from '@fastify/rate-limit';
 import { ZodError } from 'zod';
 import { env } from './env.js';
-import { getDb, migrate } from './db/index.js';
-import { HttpError, isRetryableTransactionError } from './lib/errors.js';
+import { checkDatabaseReadiness, getDb, migrate, type Db } from './db/index.js';
+import { HttpError, isDbUnavailableError, isRetryableTransactionError } from './lib/errors.js';
 import { claimsFromPayload, verifyToken, type AuthClaims } from './lib/auth.js';
 import { requireAuth } from './lib/context.js';
 import { registerAuthRoutes } from './routes/auth.js';
@@ -18,7 +18,16 @@ import { registerExportRoutes } from './routes/exports.js';
 import { registerInternalRoutes } from './routes/internal.js';
 import { registerReferenceRoutes } from './routes/reference.js';
 import { registerClassificationRoutes } from './routes/classification.js';
-import { startWorker } from './services/worker.js';
+import { registerCategoryRoutes } from './routes/categories.js';
+import { startWorker, stopWorker } from './services/worker.js';
+
+/**
+ * JSON request bodies are bounded well below the upload ceiling. The schemas also cap
+ * every user-supplied collection; this limit stops oversized unknown fields and records
+ * from allocating memory before validation. Multipart uploads keep the upload ceiling.
+ */
+const JSON_BODY_LIMIT_BYTES = 5 * 1024 * 1024;
+const JSON_BODY_LIMIT_MB = JSON_BODY_LIMIT_BYTES / (1024 * 1024);
 
 /**
  * Endpoints that must remain reachable without a valid bearer token. Everything else
@@ -26,6 +35,7 @@ import { startWorker } from './services/worker.js';
  */
 const PUBLIC_PATHS = new Set([
   '/api/health',
+  '/api/health/ready',
   '/api/auth/login',
   '/api/auth/register',
   '/api/auth/accept-invite',
@@ -41,7 +51,16 @@ function isPublicPath(path: string): boolean {
   return PUBLIC_PATHS.has(path);
 }
 
-export async function buildApp(): Promise<FastifyInstance> {
+export interface BuildAppOptions {
+  /** Optional readiness probe override for deterministic outage tests. */
+  checkReadiness?: () => Promise<void>;
+  /** Optional migration runner override for deterministic startup-failure tests. */
+  runMigrations?: (db: Db, log: (msg: string) => void) => Promise<void>;
+  /** Optional database loader override for deterministic startup-cleanup tests. */
+  loadDb?: () => Promise<Db>;
+}
+
+export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyInstance> {
   const app = Fastify({
     logger:
       env.nodeEnv === 'test'
@@ -50,7 +69,7 @@ export async function buildApp(): Promise<FastifyInstance> {
             level: env.nodeEnv === 'development' ? 'warn' : 'info',
             transport: undefined,
           },
-    bodyLimit: Math.round(env.maxUploadMb * 1024 * 1024) + 1024 * 256,
+    bodyLimit: JSON_BODY_LIMIT_BYTES,
     trustProxy: true,
   });
 
@@ -146,12 +165,27 @@ export async function buildApp(): Promise<FastifyInstance> {
         error: 'The request conflicted with another change. Please try again.',
       });
     }
+    if (isDbUnavailableError(error)) {
+      request.log.warn({ err: error }, 'database unavailable');
+      reply.header('Retry-After', '1');
+      return reply.code(503).send({
+        error: 'Database is temporarily unavailable. Please try again shortly.',
+      });
+    }
     const status = (error as { statusCode?: number }).statusCode;
     if (status === 413) {
-      return reply.code(413).send({ error: `File exceeds the ${env.maxUploadMb} MB upload limit` });
+      const isJson = (request.headers['content-type'] ?? '').includes('application/json');
+      return reply.code(413).send({
+        error: isJson
+          ? `Request body exceeds the ${JSON_BODY_LIMIT_MB} MB limit`
+          : `File exceeds the ${env.maxUploadMb} MB upload limit`,
+      });
     }
     if (status && status < 500) {
-      return reply.code(status).send({ error: (error as Error).message });
+      return reply.code(status).send({
+        error: (error as Error).message,
+        ...(error instanceof HttpError && error.details !== undefined ? { details: error.details } : {}),
+      });
     }
     request.log.error({ err: error }, 'unhandled error');
     return reply.code(500).send({ error: 'Something went wrong. The failure has been logged.' });
@@ -164,6 +198,35 @@ export async function buildApp(): Promise<FastifyInstance> {
     storage: env.storageDriver,
     aiProvider: env.aiProvider,
   }));
+
+  let inFlightReadiness: Promise<void> | null = null;
+  app.get('/api/health/ready', async (request, reply) => {
+    if (!inFlightReadiness) {
+      const current = (options.checkReadiness ? options.checkReadiness() : checkDatabaseReadiness(2_000)).finally(() => {
+        if (inFlightReadiness === current) {
+          inFlightReadiness = null;
+        }
+      });
+      inFlightReadiness = current;
+    }
+    try {
+      await inFlightReadiness;
+      return {
+        ok: true,
+        service: 'catalogos-api',
+        database: 'ready',
+        driver: env.databaseUrl ? 'postgres' : 'pglite',
+      };
+    } catch (err) {
+      request.log.warn({ err }, 'database readiness check failed');
+      return reply.code(503).send({
+        ok: false,
+        service: 'catalogos-api',
+        database: 'unavailable',
+        error: 'Database is not ready',
+      });
+    }
+  });
 
   app.get('/api/bootstrap', async (request) => {
     const db = await getDb();
@@ -186,6 +249,7 @@ export async function buildApp(): Promise<FastifyInstance> {
   await registerInternalRoutes(app);
   await registerReferenceRoutes(app);
   await registerClassificationRoutes(app);
+  await registerCategoryRoutes(app);
 
   app.addHook('preHandler', async (request) => {
     if (request.method === 'OPTIONS') return;
@@ -193,15 +257,77 @@ export async function buildApp(): Promise<FastifyInstance> {
     requireAuth(request.auth);
   });
 
-  const db = await getDb();
-  await migrate(db, (m) => app.log.info(m));
+  const loadDb = options.loadDb ?? getDb;
+  const runMigrations = options.runMigrations ?? migrate;
+  const db = await loadDb();
+  try {
+    await runMigrations(db, (m) => app.log.info(m));
+  } catch (err) {
+    await db.close().catch((closeErr) => {
+      app.log.error({ err: closeErr }, 'failed to close database after migration failure');
+    });
+    throw err;
+  }
 
   return app;
 }
 
-export async function start(): Promise<void> {
-  const app = await buildApp();
-  startWorker(app);
-  await app.listen({ port: env.port, host: '0.0.0.0' });
-  app.log.warn(`CatalogOS API ready on http://localhost:${env.port}`);
+export interface StartServerOptions extends BuildAppOptions {
+  port?: number;
+  host?: string;
+  registerSignalHandlers?: boolean;
+  startWorkerFn?: typeof startWorker;
+  stopWorkerFn?: typeof stopWorker;
+}
+
+export async function start(options: StartServerOptions = {}): Promise<FastifyInstance> {
+  const app = await buildApp(options);
+  const startWorkerImpl = options.startWorkerFn ?? startWorker;
+  const stopWorkerImpl = options.stopWorkerFn ?? stopWorker;
+  const loadDb = options.loadDb ?? getDb;
+
+  try {
+    startWorkerImpl(app);
+    await app.listen({ port: options.port ?? env.port, host: options.host ?? '0.0.0.0' });
+    app.log.warn(`CatalogOS API ready on port ${options.port ?? env.port}`);
+  } catch (err) {
+    await stopWorkerImpl().catch((workerErr) => {
+      app.log.error({ err: workerErr }, 'failed to stop worker after startup failure');
+    });
+    await app.close().catch(() => undefined);
+    const db = await loadDb().catch(() => null);
+    if (db) {
+      await db.close().catch((closeErr) => {
+        app.log.error({ err: closeErr }, 'failed to close database after listen failure');
+      });
+    }
+    throw err;
+  }
+
+  if (options.registerSignalHandlers !== false) {
+    let shutdownStarted = false;
+    const shutdown = async (signal: string) => {
+      if (shutdownStarted) return;
+      shutdownStarted = true;
+      app.log.info({ signal }, 'shutting down CatalogOS API');
+      try {
+        const workerResult = await stopWorkerImpl();
+        if (workerResult.timedOut) {
+          app.log.warn('worker shutdown timeout exceeded; active job lease left to expire for recovery');
+        }
+        await app.close();
+        const db = await loadDb();
+        await db.close();
+        process.exit(workerResult.timedOut ? 1 : 0);
+      } catch (err) {
+        app.log.error({ err }, 'error during graceful shutdown');
+        process.exit(1);
+      }
+    };
+
+    process.once('SIGINT', () => void shutdown('SIGINT'));
+    process.once('SIGTERM', () => void shutdown('SIGTERM'));
+  }
+
+  return app;
 }

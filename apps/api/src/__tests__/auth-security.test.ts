@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createHmac } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../app.js';
@@ -8,7 +8,7 @@ import { hashPassword, signToken, verifyPassword } from '../lib/auth.js';
 import { createInviteToken, hashInviteToken } from '../lib/invitations.js';
 import { isRetryableTransactionError } from '../lib/errors.js';
 import { assertEnvironment, DEV_AUTH_SECRET } from '../lib/env-validation.js';
-import { getStorage, newStorageKey, signStorageToken } from '../storage/index.js';
+import { getStorage, newStorageKey, signStorageToken, SupabaseStorage } from '../storage/index.js';
 
 let app: FastifyInstance;
 
@@ -2298,6 +2298,79 @@ describe('signed download links', () => {
     const alsoExpired = signStorageToken(key, 'probe.txt', -60);
     expect(alsoExpired).toContain('.');
   });
+
+  it('rejects malformed or structurally invalid tokens without a server error', async () => {
+    const sign = (payload: string) =>
+      `${payload}.${createHmac('sha256', env.authSecret).update(payload).digest('base64url')}`;
+
+    const notJson = Buffer.from('not-json', 'utf8').toString('base64url');
+    const invalidJson = await app.inject({
+      method: 'GET',
+      url: `/api/files/raw?token=${encodeURIComponent(sign(notJson))}`,
+    });
+    expect(invalidJson.statusCode).toBe(401);
+
+    const wrongShape = Buffer.from(
+      JSON.stringify({ key: 123, fileName: null, exp: 'soon' }),
+      'utf8',
+    ).toString('base64url');
+    const invalidShape = await app.inject({
+      method: 'GET',
+      url: `/api/files/raw?token=${encodeURIComponent(sign(wrongShape))}`,
+    });
+    expect(invalidShape.statusCode).toBe(401);
+
+    // A valid signature with an extra segment is malformed, not a valid token.
+    const validPayload = Buffer.from(
+      JSON.stringify({ key: 'probe.txt', fileName: 'probe.txt', exp: Math.floor(Date.now() / 1000) + 60 }),
+      'utf8',
+    ).toString('base64url');
+    const extraSegment = await app.inject({
+      method: 'GET',
+      url: `/api/files/raw?token=${encodeURIComponent(`${sign(validPayload)}.extra`)}`,
+    });
+    expect(extraSegment.statusCode).toBe(401);
+  });
+});
+
+describe('Supabase storage errors', () => {
+  it('returns stable messages without provider response bodies', async () => {
+    const previousUrl = env.supabaseUrl;
+    const previousKey = env.supabaseServiceKey;
+    env.supabaseUrl = 'https://project.supabase.co';
+    env.supabaseServiceKey = 'service-role-key';
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(new Response('provider secret detail', { status: 500 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    try {
+      const storage = new SupabaseStorage();
+
+      let uploadMessage = '';
+      try {
+        await storage.put('org/project/file.txt', Buffer.from('data'));
+      } catch (err) {
+        uploadMessage = (err as Error).message;
+      }
+      expect(uploadMessage).toBe('Storage upload failed (status 500)');
+      expect(uploadMessage).not.toContain('provider secret detail');
+
+      fetchMock.mockResolvedValueOnce(new Response('provider secret detail', { status: 403 }));
+      let signMessage = '';
+      try {
+        await storage.signedUrl('org/project/file.txt', 'file.txt');
+      } catch (err) {
+        signMessage = (err as Error).message;
+      }
+      expect(signMessage).toBe('Could not create a download URL (status 403)');
+      expect(signMessage).not.toContain('provider secret detail');
+    } finally {
+      vi.unstubAllGlobals();
+      env.supabaseUrl = previousUrl;
+      env.supabaseServiceKey = previousKey;
+    }
+  });
 });
 
 describe('refresh flow', () => {
@@ -2342,6 +2415,7 @@ describe('environment validation', () => {
     nodeEnv: 'production',
     authSecret: 'x'.repeat(48),
     authMode: 'local',
+    webOrigin: 'https://catalog.example.com',
     supabaseUrl: null,
     storageDriver: 'local',
     supabaseServiceKey: null,
@@ -2384,6 +2458,33 @@ describe('environment validation', () => {
       /development fallback/,
     );
     expect(() => assertEnvironment({ ...secure, nodeEnv: 'staging' })).not.toThrow();
+  });
+
+  it('requires a public WEB_ORIGIN in staging and production', () => {
+    expect(() => assertEnvironment({ ...secure, webOrigin: '' })).toThrow(/WEB_ORIGIN is not set/);
+    expect(() => assertEnvironment({ ...secure, webOrigin: 'catalog.example.com' })).toThrow(
+      /absolute http\(s\) origin/,
+    );
+    expect(() => assertEnvironment({ ...secure, webOrigin: 'https://catalog.example.com/app' })).toThrow(
+      /absolute http\(s\) origin/,
+    );
+    expect(() => assertEnvironment({ ...secure, webOrigin: 'https://catalog.example.com/' })).toThrow(
+      /absolute http\(s\) origin/,
+    );
+    expect(() => assertEnvironment({ ...secure, webOrigin: 'ftp://catalog.example.com' })).toThrow(
+      /absolute http\(s\) origin/,
+    );
+    expect(() => assertEnvironment({ ...secure, webOrigin: 'http://localhost:5173' })).toThrow(
+      /loopback address/,
+    );
+    expect(() => assertEnvironment({ ...secure, webOrigin: 'http://127.0.0.1:5173' })).toThrow(
+      /loopback address/,
+    );
+  });
+
+  it('does not require WEB_ORIGIN outside staging and production', () => {
+    expect(() => assertEnvironment({ ...secure, nodeEnv: 'development', webOrigin: '' })).not.toThrow();
+    expect(() => assertEnvironment({ ...secure, nodeEnv: 'test', webOrigin: '' })).not.toThrow();
   });
 
   it('refuses Supabase authentication mode instead of issuing incompatible tokens', () => {
@@ -2433,3 +2534,70 @@ describe('environment validation', () => {
     expect(message).not.toContain(secret);
   });
 });
+
+describe('request collection and body limits', () => {
+  it('rejects oversized product attributes without mutating the product', async () => {
+    const owner = await register('Collection Bounds', 'owner@collection-bounds.test');
+    const project = await createProject(owner, 'Collection bounds');
+    const productId = await createProduct(owner.organization.id, project.id, 'BOUNDS-1');
+    const attributes = Array.from({ length: 1001 }, (_, index) => ({
+      key: `attribute_${index}`,
+      value: `value_${index}`,
+    }));
+
+    const response = await app.inject({
+      method: 'PATCH',
+      url: `/api/products/${productId}`,
+      headers: auth(owner.token),
+      payload: { attributes },
+    });
+    expect(response.statusCode, response.body).toBe(400);
+    expect(response.json().error).toBe('Validation failed');
+
+    const detail = await app.inject({
+      method: 'GET',
+      url: `/api/products/${productId}`,
+      headers: auth(owner.token),
+    });
+    expect(detail.statusCode, detail.body).toBe(200);
+    expect((detail.json() as { attributes: unknown[] }).attributes).toHaveLength(0);
+  });
+
+  it('rejects oversized classification attributes', async () => {
+    const owner = await register('Classification Bounds', 'owner@classification-bounds.test');
+    const project = await createProject(owner, 'Classification bounds');
+    const productId = await createProduct(owner.organization.id, project.id, 'BOUNDS-CLASS');
+    const attributes = Array.from({ length: 1001 }, (_, index) => ({
+      etimFeature: `EF${index}`,
+      etimLabel: `Feature ${index}`,
+      value: `value_${index}`,
+      sourceAttributeKey: `attribute_${index}`,
+      confidence: 0.9,
+      missing: false,
+    }));
+
+    const response = await app.inject({
+      method: 'PATCH',
+      url: `/api/products/${productId}/classification`,
+      headers: auth(owner.token),
+      payload: { attributes },
+    });
+    expect(response.statusCode, response.body).toBe(400);
+    expect(response.json().error).toBe('Validation failed');
+  });
+
+  it('rejects JSON request bodies over the 5 MB ceiling', async () => {
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      headers: { 'content-type': 'application/json' },
+      payload: JSON.stringify({
+        email: 'owner@collection-bounds.test',
+        password: 'x'.repeat(5 * 1024 * 1024 + 1024),
+      }),
+    });
+    expect(response.statusCode, response.body).toBe(413);
+    expect(response.json().error).toContain('5 MB');
+  });
+});
+

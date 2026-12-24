@@ -1,0 +1,127 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  quality:
+    name: Typecheck and API tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # Keep the embedded PGlite path isolated. Live PostgreSQL suites run in the
+      # dedicated postgres-integration job with separate disposable databases.
+      CATALOGOS_PG_TEST_URL: ''
+      CATALOGOS_REQUIRE_POSTGRES: '0'
+      NO_COLOR: '1'
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Repository TypeScript checks
+        run: npm run typecheck
+
+      - name: Existing API test suite
+        run: npm run test -w @catalogos/api
+
+  postgres-integration:
+    name: Live PostgreSQL 17 integration suites
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: catalogos_bootstrap
+          POSTGRES_PASSWORD: "ci_bootstrap_${{ github.run_id }}_${{ github.run_attempt }}"
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U catalogos_bootstrap -d postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 24
+    env:
+      CI_POSTGRES_HOST: 127.0.0.1
+      CI_POSTGRES_PORT: '5432'
+      NO_COLOR: '1'
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Bootstrap disposable PostgreSQL 17 role and databases
+        id: pg
+        env:
+          # Keep the bootstrap credentials scoped to this setup step; live test steps
+          # receive only their per-run disposable database URL.
+          CI_POSTGRES_BOOTSTRAP_USER: catalogos_bootstrap
+          CI_POSTGRES_BOOTSTRAP_PASSWORD: "ci_bootstrap_${{ github.run_id }}_${{ github.run_attempt }}"
+          CI_POSTGRES_BOOTSTRAP_DB: postgres
+        run: node scripts/ci/setup-postgres.mjs
+
+      - name: Live PostgreSQL concurrency suite
+        env:
+          CATALOGOS_PG_TEST_URL: ${{ steps.pg.outputs.url_concurrency }}
+          CATALOGOS_REQUIRE_POSTGRES: '1'
+        run: |
+          set -euo pipefail
+          result="$RUNNER_TEMP/postgres-concurrency.json"
+          npm run test -w @catalogos/api -- --run --reporter=json --outputFile="$result" src/__tests__/postgres-concurrency.test.ts
+          node scripts/ci/verify-vitest-results.mjs \
+            --file "$result" \
+            --suite "src/__tests__/postgres-concurrency.test.ts" \
+            --expected-tests 5
+
+      - name: Live PostgreSQL retry state-machine suite
+        env:
+          CATALOGOS_PG_TEST_URL: ${{ steps.pg.outputs.url_retry }}
+          CATALOGOS_REQUIRE_POSTGRES: '1'
+        run: |
+          set -euo pipefail
+          result="$RUNNER_TEMP/postgres-retry-state-machine.json"
+          npm run test -w @catalogos/api -- --run --reporter=json --outputFile="$result" src/__tests__/postgres-retry-state-machine.test.ts
+          node scripts/ci/verify-vitest-results.mjs \
+            --file "$result" \
+            --suite "src/__tests__/postgres-retry-state-machine.test.ts" \
+            --expected-tests 7
+
+      - name: Live PostgreSQL migration upgrade suite
+        env:
+          CATALOGOS_PG_TEST_URL: ${{ steps.pg.outputs.url_migrations }}
+          CATALOGOS_REQUIRE_POSTGRES: '1'
+        run: |
+          set -euo pipefail
+          result="$RUNNER_TEMP/postgres-migration-upgrade.json"
+          npm run test -w @catalogos/api -- --run --reporter=json --outputFile="$result" src/__tests__/postgres-migration-upgrade.test.ts
+          node scripts/ci/verify-vitest-results.mjs \
+            --file "$result" \
+            --suite "src/__tests__/postgres-migration-upgrade.test.ts" \
+            --expected-tests 12

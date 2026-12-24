@@ -8,6 +8,7 @@ import {
   ClipboardCheck,
   FileDown,
   FolderKanban,
+  FolderTree,
   LayoutDashboard,
   LifeBuoy,
   LogOut,
@@ -182,6 +183,7 @@ export function Layout() {
           />
           <NavItem to={`${projectBase}/classification`} icon={<Tags className="h-4 w-4" />} label="Classification" disabled={!activeProject} />
           <NavItem to={`${projectBase}/exports`} icon={<FileDown className="h-4 w-4" />} label="Exports" disabled={!activeProject} />
+          <NavItem to="/categories" icon={<FolderTree className="h-4 w-4" />} label="Categories" />
         </div>
 
         <div className="space-y-0.5">

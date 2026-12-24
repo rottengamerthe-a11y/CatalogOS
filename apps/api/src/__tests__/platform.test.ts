@@ -103,13 +103,14 @@ async function addAttribute(
   status: string,
   unit: string | null = null,
   dataType = 'string',
+  evidenceStatus = 'verified',
 ): Promise<void> {
   const db = await getDb();
   await db.query(
     `insert into product_attributes
-       (organization_id, product_id, key, label, group_name, value, unit, data_type, confidence, status)
-     values ($1, $2, $3, $4, 'technical', $5, $6, $7, 0.9, $8)`,
-    [session.organization.id, productId, key, label, value, unit, dataType, status],
+       (organization_id, product_id, key, label, group_name, value, unit, data_type, confidence, status, evidence_status)
+     values ($1, $2, $3, $4, 'technical', $5, $6, $7, 0.9, $8, $9)`,
+    [session.organization.id, productId, key, label, value, unit, dataType, status, evidenceStatus],
   );
 }
 
@@ -456,7 +457,7 @@ describe('export gate', () => {
 });
 
 describe('export attribute approval', () => {
-  it('exports approved attributes only and excludes extracted, suggested and rejected attributes', async () => {
+  it('blocks unapproved attributes, then exports only explicitly approved values', async () => {
     const session = await register('Attribute Export Elektro', 'owner@attribute-export.test');
     const project = await createProject(session, 'Attribute export catalogue');
     const productId = await createProduct(session, project.id, 'ATTR-1', { name: 'Attribute breaker' });
@@ -466,18 +467,34 @@ describe('export attribute approval', () => {
     await addAttribute(session, productId, 'power', 'Rated power', '3.5', 'suggested', 'kW');
     await addAttribute(session, productId, 'weight', 'Weight', '1.2', 'rejected', 'kg');
 
+    // Unapproved technical values must block the export instead of being dropped silently.
+    const blocked = await requestExport(session, project.id, { mapping: FULL_MAPPING });
+    expect(blocked.statusCode, blocked.body).toBe(422);
+    expect(blocked.json().errors).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ message: expect.stringContaining('2 technical attributes are not approved') }),
+      ]),
+    );
+
+    const db = await getDb();
+    await db.query(
+      "update product_attributes set status = 'approved' where product_id = $1 and key in ('current', 'power')",
+      [productId],
+    );
+
     const response = await requestExport(session, project.id, { mapping: FULL_MAPPING });
     expect(response.statusCode, response.body).toBe(201);
     expect(response.json().productCount).toBe(1);
 
     const csv = await readExportArtifact(session, response.json().id, 'catalogue');
     expect(csv).toContain('Rated voltage: 230 V');
-    expect(csv).not.toContain('Rated current');
-    expect(csv).not.toContain('Rated power');
+    expect(csv).toContain('Rated current: 16 A');
+    expect(csv).toContain('Rated power: 3.5 kW');
+    // A rejected value is never published, even after the others are approved.
     expect(csv).not.toContain('Weight:');
   });
 
-  it('does not leak an attribute extracted after the product was approved', async () => {
+  it('blocks a value extracted after approval until a reviewer approves it explicitly', async () => {
     const session = await register('Late Attribute Elektro', 'owner@late-attribute.test');
     const project = await createProject(session, 'Late attribute catalogue');
     const productId = await createProduct(session, project.id, 'LATE-1', { name: 'Already approved' });
@@ -486,12 +503,19 @@ describe('export attribute approval', () => {
     // The product is already approved; this new extraction must stay unpublished.
     await addAttribute(session, productId, 'current', 'Rated current', '32', 'extracted', 'A');
 
+    const blocked = await requestExport(session, project.id, { mapping: FULL_MAPPING });
+    expect(blocked.statusCode, blocked.body).toBe(422);
+
+    const db = await getDb();
+    await db.query("update product_attributes set status = 'approved' where product_id = $1 and key = 'current'", [
+      productId,
+    ]);
+
     const response = await requestExport(session, project.id, { mapping: FULL_MAPPING });
     expect(response.statusCode, response.body).toBe(201);
-
     const csv = await readExportArtifact(session, response.json().id, 'catalogue');
     expect(csv).toContain('Rated voltage: 400 V');
-    expect(csv).not.toContain('Rated current');
+    expect(csv).toContain('Rated current: 32 A');
   });
 
   it('applies the approved-attribute policy to JSON and XLSX exports too', async () => {
@@ -500,15 +524,27 @@ describe('export attribute approval', () => {
     const productId = await createProduct(session, project.id, 'MULTI-1', { name: 'Multi format breaker' });
     await addAttribute(session, productId, 'voltage', 'Rated voltage', '230', 'approved', 'V');
     await addAttribute(session, productId, 'current', 'Rated current', '10', 'extracted', 'A');
+    await addAttribute(session, productId, 'power', 'Rated power', '2.3', 'rejected', 'kW');
 
     const jsonResponse = await requestExport(session, project.id, { format: 'json', mapping: FULL_MAPPING });
-    expect(jsonResponse.statusCode, jsonResponse.body).toBe(201);
-    const json = JSON.parse(await readExportArtifact(session, jsonResponse.json().id, 'catalogue')) as {
+    expect(jsonResponse.statusCode, jsonResponse.body).toBe(422);
+
+    const db = await getDb();
+    await db.query("update product_attributes set status = 'approved' where product_id = $1 and key = 'current'", [
+      productId,
+    ]);
+
+    const approvedJson = await requestExport(session, project.id, { format: 'json', mapping: FULL_MAPPING });
+    expect(approvedJson.statusCode, approvedJson.body).toBe(201);
+    const json = JSON.parse(await readExportArtifact(session, approvedJson.json().id, 'catalogue')) as {
       _meta: { specifications: Record<string, { value: string; unit: string | null }> };
     }[];
     expect(json).toHaveLength(1);
-    expect(json[0]!._meta.specifications).toEqual({ voltage: { value: '230', unit: 'V' } });
-    expect(JSON.stringify(json)).not.toContain('current');
+    expect(json[0]!._meta.specifications).toEqual({
+      voltage: { value: '230', unit: 'V' },
+      current: { value: '10', unit: 'A' },
+    });
+    expect(JSON.stringify(json)).not.toContain('power');
 
     const xlsxResponse = await requestExport(session, project.id, { format: 'xlsx', mapping: FULL_MAPPING });
     expect(xlsxResponse.statusCode, xlsxResponse.body).toBe(201);
@@ -521,7 +557,8 @@ describe('export attribute approval', () => {
     expect(specificationsColumn).toBeGreaterThan(0);
     const specifications = String(sheet.getRow(2).getCell(specificationsColumn).value ?? '');
     expect(specifications).toContain('Rated voltage: 230 V');
-    expect(specifications).not.toContain('Rated current');
+    expect(specifications).toContain('Rated current: 10 A');
+    expect(specifications).not.toContain('Rated power');
   });
 });
 
@@ -540,7 +577,14 @@ describe('export classification approval', () => {
 
     const response = await requestExport(session, project.id, { mapping: FULL_MAPPING });
     expect(response.statusCode, response.body).toBe(201);
-    expect(response.json().productCount).toBe(4);
+    // The suggested classification blocks its product because the mapping requests
+    // classification; a rejected classification is omitted rather than published.
+    expect(response.json().productCount).toBe(3);
+    expect(response.json().errors).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ sku: 'CLS-SUGGESTED', message: expect.stringContaining('suggested') }),
+      ]),
+    );
 
     const csv = await readExportArtifact(session, response.json().id, 'catalogue');
     const { header, rows } = rowsByColumn(csv, 'SKU');
@@ -548,7 +592,7 @@ describe('export classification approval', () => {
     expect(etimColumn).toBeGreaterThanOrEqual(0);
 
     expect(rows.get('CLS-APPROVED')![etimColumn]).toBe('ETIM-APP Approved class');
-    expect(rows.get('CLS-SUGGESTED')![etimColumn]).toBe('');
+    expect(rows.has('CLS-SUGGESTED')).toBe(false);
     expect(rows.get('CLS-REJECTED')![etimColumn]).toBe('');
     expect(rows.get('CLS-MISSING')![etimColumn]).toBe('');
     expect(csv).not.toContain('ETIM-SUGGESTED');
@@ -562,7 +606,7 @@ describe('export classification approval', () => {
     }[];
     const bySku = new Map(json.map((product) => [product.SKU, product]));
     expect(bySku.get('CLS-APPROVED')!._meta.etim).toEqual({ code: 'ETIM-APP', name: 'Approved class' });
-    expect(bySku.get('CLS-SUGGESTED')!._meta.etim).toBeNull();
+    expect(bySku.has('CLS-SUGGESTED')).toBe(false);
     expect(bySku.get('CLS-REJECTED')!._meta.etim).toBeNull();
     expect(bySku.get('CLS-MISSING')!._meta.etim).toBeNull();
   });
@@ -580,7 +624,7 @@ describe('export classification approval', () => {
 
     const response = await requestExport(session, project.id, { format: 'xlsx', mapping: FULL_MAPPING });
     expect(response.statusCode, response.body).toBe(201);
-    expect(response.json().productCount).toBe(3);
+    expect(response.json().productCount).toBe(2);
 
     const buffer = await readExportArtifactBuffer(session, response.json().id, 'catalogue');
     const workbook = new ExcelJS.Workbook();
@@ -600,7 +644,7 @@ describe('export classification approval', () => {
     });
 
     expect(exported.get('XLSX-APPROVED')).toBe('ETIM-XLSX Approved XLSX class');
-    expect(exported.get('XLSX-SUGGESTED')).toBe('');
+    expect(exported.has('XLSX-SUGGESTED')).toBe(false);
     expect(exported.get('XLSX-REJECTED')).toBe('');
   });
 });

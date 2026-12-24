@@ -1,12 +1,19 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Building2, History, ScrollText, ShieldCheck, Trash2, UserPlus, Users } from 'lucide-react';
+import { Building2, Check, Clock, Copy, History, RefreshCw, ScrollText, ShieldCheck, Trash2, UserPlus, Users } from 'lucide-react';
 import type { Organization, Role, UsageSummary } from '@catalogos/shared';
-import { api } from '@/lib/api';
+import { api, ApiError } from '@/lib/api';
+import { buildInviteLink } from '@/lib/invite-links';
 import { cn, formatDate, formatDateTime, formatRelative, titleCase } from '@/lib/format';
 import { useAuth } from '@/lib/auth';
 import { toast } from '@/lib/toast';
-import type { AuditLogEntry, MemberRecord, ValidationRuleRecord } from '@/lib/types';
+import type {
+  AuditLogEntry,
+  InviteMemberResponse,
+  MemberRecord,
+  PendingInvitation,
+  ValidationRuleRecord,
+} from '@/lib/types';
 import {
   Badge,
   Button,
@@ -34,15 +41,88 @@ const ROLE_HINT: Record<Role, string> = {
   reviewer: 'Approve products, issues and classifications; no deletion.',
 };
 
+function expiryLabel(value: string): string {
+  const ms = new Date(value).getTime() - Date.now();
+  if (Number.isNaN(ms)) return '';
+  const days = Math.ceil(ms / 86_400_000);
+  if (days <= 0) return 'expired';
+  return days === 1 ? 'in 1 day' : `in ${days} days`;
+}
+
+function ShareInviteLink({ result, replaced }: { result: InviteMemberResponse; replaced: boolean }) {
+  const [copied, setCopied] = useState(false);
+  const link = buildInviteLink(window.location.origin, result.inviteToken);
+
+  const copy = async () => {
+    try {
+      if (!navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') {
+        throw new Error('Clipboard API unavailable');
+      }
+      await navigator.clipboard.writeText(link);
+      setCopied(true);
+      toast.success('Invitation link copied');
+    } catch {
+      toast.error('Could not copy the link', 'Select the link and copy it manually.');
+    }
+  };
+
+  return (
+    <div className="space-y-3">
+      <Callout tone="warning" title="No email is sent automatically">
+        Copy this link and share it with <span className="font-medium">{result.email}</span> yourself.
+        Anyone with the link can accept the invitation, so do not post it publicly.
+      </Callout>
+      <div>
+        <label className="label-mono" htmlFor="invite-link">
+          Invitation link
+        </label>
+        <div className="mt-1 flex flex-col gap-2 sm:flex-row">
+          <Input
+            id="invite-link"
+            readOnly
+            value={link}
+            onFocus={(event) => event.currentTarget.select()}
+            className="font-mono text-2xs"
+          />
+          <Button
+            type="button"
+            variant="secondary"
+            icon={copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+            onClick={copy}
+          >
+            {copied ? 'Copied' : 'Copy link'}
+          </Button>
+        </div>
+      </div>
+      <div className="rounded-sm border border-line bg-paper/60 p-3 text-2xs leading-5 text-muted">
+        <p>
+          {result.requiresPassword
+            ? 'The invitee must set a password when they open this link.'
+            : 'The invitee already has a CatalogOS account. They must sign in with their existing password to accept. Their password will not be changed.'}
+        </p>
+        {replaced && <p className="mt-1 text-warn">The previous invitation link is no longer valid.</p>}
+        <p className="mt-1">
+          The link is single-use and expires automatically. If it expires, resend the invitation to create a
+          new link.
+        </p>
+      </div>
+    </div>
+  );
+}
+
 export default function SettingsPage() {
   const queryClient = useQueryClient();
-  const { session, hasRole } = useAuth();
-  const isAdmin = hasRole('owner', 'admin');
+  const { session, hasRole, isInternal } = useAuth();
+  // Internal specialists are blocked from member management server-side by capability,
+  // so do not offer those controls or fetch member-management data for them.
+  const isAdmin = hasRole('owner', 'admin') && !isInternal;
   const [tab, setTab] = useState<TabKey>('organization');
   const [inviteOpen, setInviteOpen] = useState(false);
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteRole, setInviteRole] = useState<Exclude<Role, 'owner'>>('editor');
   const [removeMember, setRemoveMember] = useState<MemberRecord | null>(null);
+  const [revokeTarget, setRevokeTarget] = useState<PendingInvitation | null>(null);
+  const [share, setShare] = useState<{ result: InviteMemberResponse; replaced: boolean } | null>(null);
   const [org, setOrg] = useState({ name: '', industry: '', productCategory: '', country: '', unitSystem: 'metric' as 'metric' | 'imperial' });
 
   const { data: organization, isLoading: orgLoading } = useQuery({
@@ -82,6 +162,17 @@ export default function SettingsPage() {
     enabled: isAdmin,
   });
 
+  const {
+    data: invitations = [],
+    isLoading: invitationsLoading,
+    isError: invitationsError,
+    refetch: refetchInvitations,
+  } = useQuery({
+    queryKey: ['invitations'],
+    queryFn: () => api<PendingInvitation[]>('/api/invitations'),
+    enabled: isAdmin,
+  });
+
   const saveOrg = useMutation({
     mutationFn: () =>
       api<Organization>('/api/organization', {
@@ -104,22 +195,65 @@ export default function SettingsPage() {
 
   const invite = useMutation({
     mutationFn: () =>
-      api<{ email: string; role: Role; requiresPassword: boolean }>('/api/members/invite', {
+      api<InviteMemberResponse>('/api/members/invite', {
         method: 'POST',
         body: { email: inviteEmail.trim(), role: inviteRole },
       }),
     onSuccess: (result) => {
-      toast.success(
-        'Team member invited',
-        result.requiresPassword ? 'They need to finish account setup with the invite link before signing in.' : 'They already had a CatalogOS account and were added to this workspace.',
-      );
       setInviteOpen(false);
       setInviteEmail('');
-      queryClient.invalidateQueries({ queryKey: ['members'] });
+      setShare({ result, replaced: false });
+      queryClient.invalidateQueries({ queryKey: ['invitations'] });
       queryClient.invalidateQueries({ queryKey: ['usage'] });
+      toast.success('Invitation created', 'Copy the link and share it with the invitee.');
     },
-    onError: (error: Error) => toast.error('Could not invite member', error.message),
+    onError: (error: Error) => toast.error('Could not create invitation', error.message),
   });
+
+  const resend = useMutation({
+    mutationFn: (invitation: PendingInvitation) =>
+      api<InviteMemberResponse>('/api/members/invite', {
+        method: 'POST',
+        body: { email: invitation.email, role: invitation.role },
+      }),
+    onSuccess: (result) => {
+      setShare({ result, replaced: true });
+      queryClient.invalidateQueries({ queryKey: ['invitations'] });
+      queryClient.invalidateQueries({ queryKey: ['usage'] });
+      toast.success('New invitation link created', 'The previous link is no longer valid.');
+    },
+    onError: (error: Error) => toast.error('Could not resend invitation', error.message),
+  });
+
+  const revoke = useMutation({
+    mutationFn: (invitation: PendingInvitation) =>
+      api<{ ok: boolean }>(`/api/invitations/${invitation.id}`, { method: 'DELETE' }),
+    onSuccess: () => {
+      setRevokeTarget(null);
+      queryClient.invalidateQueries({ queryKey: ['invitations'] });
+      queryClient.invalidateQueries({ queryKey: ['usage'] });
+      toast.success('Invitation revoked', 'The link can no longer be used.');
+    },
+    onError: (error: Error) => {
+      if (error instanceof ApiError && error.status === 404) {
+        setRevokeTarget(null);
+        queryClient.invalidateQueries({ queryKey: ['invitations'] });
+        queryClient.invalidateQueries({ queryKey: ['usage'] });
+        void refetchInvitations();
+        toast.info('Invitation already gone', 'It may have been accepted or revoked already.');
+        return;
+      }
+      toast.error('Could not revoke invitation', error.message);
+    },
+  });
+
+  const closeInvite = () => {
+    setInviteOpen(false);
+    setInviteEmail('');
+    invite.reset();
+  };
+
+  const closeShare = () => setShare(null);
 
   const changeRole = useMutation({
     mutationFn: (input: { id: string; role: Role }) => api(`/api/members/${input.id}`, { method: 'PATCH', body: { role: input.role } }),
@@ -288,70 +422,157 @@ export default function SettingsPage() {
       )}
 
       {tab === 'team' && (
-        <Card>
-          <CardHeader
-            monoLabel="Access"
-            title="Team members"
-            description="Roles control who can upload, edit, review and approve. The owner role cannot be removed here."
-            actions={
-              isAdmin && (
-                <Button variant="dark" size="sm" icon={<UserPlus className="h-3.5 w-3.5" />} onClick={() => setInviteOpen(true)}>
-                  Invite member
-                </Button>
-              )
-            }
-          />
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[720px] border-collapse text-left">
-              <thead>
-                <tr className="border-b border-line bg-paper/60">
-                  {['Member', 'Role', 'Joined', ''].map((heading) => (
-                    <th key={heading} className="px-4 py-2 font-mono text-[10px] uppercase tracking-[0.12em] text-muted">
-                      {heading}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-line">
-                {members.map((member) => (
-                  <tr key={member.id} className="hover:bg-paper/50">
-                    <td className="px-4 py-3">
-                      <div className="text-[13px] font-medium text-ink">{member.fullName}</div>
-                      <div className="text-2xs text-muted">{member.email}</div>
-                    </td>
-                    <td className="px-4 py-3">
-                      {member.role === 'owner' || !isAdmin ? (
-                        <Badge tone={member.role === 'owner' ? 'accent' : 'neutral'}>{member.role}</Badge>
-                      ) : (
-                        <Select
-                          value={member.role}
-                          onChange={(event) => changeRole.mutate({ id: member.id, role: event.target.value as Role })}
-                          className="h-7 w-auto text-2xs"
-                          aria-label={`Role for ${member.email}`}
-                        >
-                          {(['admin', 'editor', 'reviewer'] as Role[]).map((role) => (
-                            <option key={role} value={role}>
-                              {role}
-                            </option>
-                          ))}
-                        </Select>
-                      )}
-                      <div className="mt-1 max-w-[260px] text-[10px] leading-4 text-muted">{ROLE_HINT[member.role]}</div>
-                    </td>
-                    <td className="whitespace-nowrap px-4 py-3 text-2xs text-muted">{formatDate(member.createdAt)}</td>
-                    <td className="px-4 py-3 text-right">
-                      {isAdmin && member.role !== 'owner' && member.userId !== session?.user.id && (
-                        <Button variant="ghost" size="icon" aria-label={`Remove ${member.email}`} onClick={() => setRemoveMember(member)}>
-                          <Trash2 className="h-3.5 w-3.5 text-danger/70" />
-                        </Button>
-                      )}
-                    </td>
+        <div className="space-y-3">
+          <Card>
+            <CardHeader
+              monoLabel="Access"
+              title="Team members"
+              description="Roles control who can upload, edit, review and approve. The owner role cannot be removed here."
+              actions={
+                isAdmin && (
+                  <Button variant="dark" size="sm" icon={<UserPlus className="h-3.5 w-3.5" />} onClick={() => setInviteOpen(true)}>
+                    Invite member
+                  </Button>
+                )
+              }
+            />
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[720px] border-collapse text-left">
+                <thead>
+                  <tr className="border-b border-line bg-paper/60">
+                    {['Member', 'Role', 'Joined', ''].map((heading) => (
+                      <th key={heading} className="px-4 py-2 font-mono text-[10px] uppercase tracking-[0.12em] text-muted">
+                        {heading}
+                      </th>
+                    ))}
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </Card>
+                </thead>
+                <tbody className="divide-y divide-line">
+                  {members.map((member) => (
+                    <tr key={member.id} className="hover:bg-paper/50">
+                      <td className="px-4 py-3">
+                        <div className="text-[13px] font-medium text-ink">{member.fullName}</div>
+                        <div className="text-2xs text-muted">{member.email}</div>
+                      </td>
+                      <td className="px-4 py-3">
+                        {member.role === 'owner' || !isAdmin ? (
+                          <Badge tone={member.role === 'owner' ? 'accent' : 'neutral'}>{member.role}</Badge>
+                        ) : (
+                          <Select
+                            value={member.role}
+                            onChange={(event) => changeRole.mutate({ id: member.id, role: event.target.value as Role })}
+                            className="h-7 w-auto text-2xs"
+                            aria-label={`Role for ${member.email}`}
+                          >
+                            {(['admin', 'editor', 'reviewer'] as Role[]).map((role) => (
+                              <option key={role} value={role}>
+                                {role}
+                              </option>
+                            ))}
+                          </Select>
+                        )}
+                        <div className="mt-1 max-w-[260px] text-[10px] leading-4 text-muted">{ROLE_HINT[member.role]}</div>
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3 text-2xs text-muted">{formatDate(member.createdAt)}</td>
+                      <td className="px-4 py-3 text-right">
+                        {isAdmin && member.role !== 'owner' && member.userId !== session?.user.id && (
+                          <Button variant="ghost" size="icon" aria-label={`Remove ${member.email}`} onClick={() => setRemoveMember(member)}>
+                            <Trash2 className="h-3.5 w-3.5 text-danger/70" />
+                          </Button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </Card>
+
+          {isAdmin && (
+            <Card>
+              <CardHeader
+                monoLabel="Pending"
+                title="Pending invitations"
+                description="Invitations that have not been accepted yet. Resending replaces the previous link."
+                actions={<Badge tone="neutral">{invitations.length}</Badge>}
+              />
+              {invitationsLoading ? (
+                <div className="space-y-2 p-4" data-testid="invitations-loading">
+                  <Skeleton className="h-12" />
+                  <Skeleton className="h-12" />
+                </div>
+              ) : invitationsError ? (
+                <div className="p-4">
+                  <Callout tone="danger" title="Could not load pending invitations">
+                    <div className="mt-2">
+                      <Button size="sm" variant="secondary" onClick={() => void refetchInvitations()}>
+                        Retry
+                      </Button>
+                    </div>
+                  </Callout>
+                </div>
+              ) : invitations.length === 0 ? (
+                <EmptyState
+                  icon={<Clock className="h-5 w-5" />}
+                  title="No pending invitations"
+                  description="Invite a teammate and share the one-time link with them."
+                />
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[760px] border-collapse text-left">
+                    <thead>
+                      <tr className="border-b border-line bg-paper/60">
+                        {['Email', 'Role', 'Expires', 'Created', ''].map((heading) => (
+                          <th key={heading} className="px-4 py-2 font-mono text-[10px] uppercase tracking-[0.12em] text-muted">
+                            {heading}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-line">
+                      {invitations.map((invitation) => (
+                        <tr key={invitation.id} className="hover:bg-paper/50">
+                          <td className="px-4 py-3 text-[13px] text-ink">{invitation.email}</td>
+                          <td className="px-4 py-3">
+                            <Badge tone="neutral">{invitation.role}</Badge>
+                          </td>
+                          <td className="whitespace-nowrap px-4 py-3 text-2xs text-muted">
+                            <div>{formatDate(invitation.expiresAt)}</div>
+                            <div className="text-[10px]">{expiryLabel(invitation.expiresAt)}</div>
+                          </td>
+                          <td className="whitespace-nowrap px-4 py-3 text-2xs text-muted">{formatDate(invitation.createdAt)}</td>
+                          <td className="px-4 py-3">
+                            <div className="flex justify-end gap-1">
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                icon={<RefreshCw className="h-3.5 w-3.5" />}
+                                loading={resend.isPending && resend.variables?.id === invitation.id}
+                                onClick={() => resend.mutate(invitation)}
+                                aria-label={`Resend invitation for ${invitation.email}`}
+                              >
+                                Resend
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                icon={<Trash2 className="h-3.5 w-3.5 text-danger/70" />}
+                                onClick={() => setRevokeTarget(invitation)}
+                                aria-label={`Revoke invitation for ${invitation.email}`}
+                              >
+                                Revoke
+                              </Button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </Card>
+          )}
+        </div>
       )}
 
       {tab === 'rules' && (
@@ -449,12 +670,12 @@ export default function SettingsPage() {
 
       <Modal
         open={inviteOpen}
-        onClose={() => setInviteOpen(false)}
+        onClose={closeInvite}
         title="Invite a team member"
-        description="Reviewers can approve technical data but cannot upload or delete. Editors can run extraction."
+        description="No email is sent automatically. After creating the invitation you will get a one-time link to share with your teammate."
         footer={
           <>
-            <Button variant="ghost" onClick={() => setInviteOpen(false)}>
+            <Button variant="ghost" onClick={closeInvite}>
               Cancel
             </Button>
             <Button
@@ -464,13 +685,18 @@ export default function SettingsPage() {
               loading={invite.isPending}
               onClick={() => invite.mutate()}
             >
-              Send invite
+              Create invitation
             </Button>
           </>
         }
       >
         <div className="space-y-3">
-          <Field label="Work email" required htmlFor="invite-email">
+          <Field
+            label="Work email"
+            required
+            htmlFor="invite-email"
+            hint="The invitation is bound to this address."
+          >
             <Input id="invite-email" type="email" value={inviteEmail} onChange={(event) => setInviteEmail(event.target.value)} placeholder="name@company.com" autoFocus />
           </Field>
           <Field label="Role" htmlFor="invite-role">
@@ -486,6 +712,21 @@ export default function SettingsPage() {
         </div>
       </Modal>
 
+      <Modal
+        open={Boolean(share)}
+        onClose={closeShare}
+        title="Invitation link"
+        description="Share this one-time link with the invitee."
+        width="lg"
+        footer={
+          <Button variant="dark" onClick={closeShare}>
+            Done
+          </Button>
+        }
+      >
+        {share && <ShareInviteLink result={share.result} replaced={share.replaced} />}
+      </Modal>
+
       <ConfirmDialog
         open={Boolean(removeMember)}
         onClose={() => setRemoveMember(null)}
@@ -494,6 +735,16 @@ export default function SettingsPage() {
         description={`${removeMember?.fullName ?? ''} will immediately lose access to this workspace. Their audit history is preserved.`}
         confirmLabel="Remove member"
         loading={remove.isPending}
+      />
+
+      <ConfirmDialog
+        open={Boolean(revokeTarget)}
+        onClose={() => setRevokeTarget(null)}
+        onConfirm={() => revokeTarget && revoke.mutate(revokeTarget)}
+        title="Revoke this invitation?"
+        description={`${revokeTarget?.email ?? ''} will no longer be able to use their invitation link. You can create a new invitation afterwards.`}
+        confirmLabel="Revoke invitation"
+        loading={revoke.isPending}
       />
     </div>
   );

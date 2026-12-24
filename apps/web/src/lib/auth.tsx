@@ -15,6 +15,8 @@ interface AuthContextValue {
     industry?: string;
     country?: string;
   }) => Promise<Session>;
+  acceptInvite: (input: { token: string; email: string; password: string }) => Promise<Session>;
+  acceptInviteAuthenticated: (token: string) => Promise<Session>;
   logout: () => void;
   hasRole: (...roles: Session['role'][]) => boolean;
   isInternal: boolean;
@@ -89,6 +91,31 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [queryClient],
   );
 
+  const acceptInvite = useCallback(
+    async (input: { token: string; email: string; password: string }) => {
+      const next = await api<Session>('/api/auth/accept-invite', { method: 'POST', body: input });
+      setToken(next.token);
+      setSession(next);
+      queryClient.clear();
+      return next;
+    },
+    [queryClient],
+  );
+
+  const acceptInviteAuthenticated = useCallback(
+    async (token: string) => {
+      const next = await api<Session>('/api/auth/accept-invite/authenticated', {
+        method: 'POST',
+        body: { token },
+      });
+      setToken(next.token);
+      setSession(next);
+      queryClient.clear();
+      return next;
+    },
+    [queryClient],
+  );
+
   const logout = useCallback(() => {
     const token = getToken();
     setToken(null);
@@ -110,11 +137,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       loading,
       login,
       register,
+      acceptInvite,
+      acceptInviteAuthenticated,
       logout,
       hasRole: (...roles) => Boolean(session && roles.includes(session.role)),
       isInternal: Boolean(session?.user.isInternal),
     }),
-    [session, loading, login, register, logout],
+    [session, loading, login, register, acceptInvite, acceptInviteAuthenticated, logout],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

@@ -173,6 +173,7 @@ export function statusTone(status: string): Tone {
   switch (status) {
     case 'approved':
     case 'succeeded':
+    case 'completed':
     case 'processed':
     case 'complete':
       return 'success';

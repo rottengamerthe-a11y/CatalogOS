@@ -92,8 +92,9 @@ async function seedWorkspaceFiles(organizationId: string, projectId: string, use
     await storage.put(key, buffer, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     const checksum = createHash('sha256').update(buffer).digest('hex');
     const file = await db.one<{ id: string }>(
-      `insert into uploaded_files (organization_id, project_id, file_name, mime_type, size_bytes, checksum, storage_key, status, uploaded_by)
-       values ($1, $2, $3, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', $4, $5, $6, 'queued', $7) returning id`,
+      `insert into uploaded_files
+         (organization_id, project_id, file_name, format, mime_type, size_bytes, checksum, storage_key, status, uploaded_by)
+       values ($1, $2, $3, 'xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', $4, $5, $6, 'queued', $7) returning id`,
       [organizationId, projectId, spec.fileName, buffer.length, checksum, key, userId],
     );
     const job = await db.one<{ id: string }>(
@@ -101,6 +102,7 @@ async function seedWorkspaceFiles(organizationId: string, projectId: string, use
        values ($1, $2, $3, 'queued', 'queued', 0) returning id`,
       [organizationId, projectId, file!.id],
     );
+
     jobIds.push(job!.id);
   }
   for (const id of jobIds) await runIngestionJob(id);
@@ -114,8 +116,9 @@ async function csvFile(organizationId: string, projectId: string, userId: string
   await getStorage().put(key, buffer, 'text/csv');
   const checksum = createHash('sha256').update(buffer).digest('hex');
   const file = await db.one<{ id: string }>(
-    `insert into uploaded_files (organization_id, project_id, file_name, mime_type, size_bytes, checksum, storage_key, status, uploaded_by)
-     values ($1, $2, $3, 'text/csv', $4, $5, $6, 'queued', $7) returning id`,
+    `insert into uploaded_files
+       (organization_id, project_id, file_name, format, mime_type, size_bytes, checksum, storage_key, status, uploaded_by)
+     values ($1, $2, $3, 'csv', 'text/csv', $4, $5, $6, 'queued', $7) returning id`,
     [organizationId, projectId, fileName, buffer.length, checksum, key, userId],
   );
   const job = await db.one<{ id: string }>(
@@ -123,6 +126,7 @@ async function csvFile(organizationId: string, projectId: string, userId: string
      values ($1, $2, $3, 'queued', 'queued', 0) returning id`,
     [organizationId, projectId, file!.id],
   );
+
   await runIngestionJob(job!.id);
   return job!.id;
 }

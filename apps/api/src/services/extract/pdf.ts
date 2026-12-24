@@ -53,9 +53,50 @@ export async function readPdf(buffer: Buffer): Promise<PdfPage[]> {
 const SKU_LINE =
   /^(?:order(?:\s*(?:no\.?|number|code))?|article(?:\s*(?:no\.?|number|code))?|part(?:\s*(?:no\.?|number))?|catalogue(?:\s*(?:no\.?|number|code))?|catalog(?:\s*(?:no\.?|number|code))?|type|item(?:\s*(?:no\.?|number|code))?|sku|mpn)\s*[:\-]\s*([A-Z0-9][A-Z0-9./_\-]{2,})$/i;
 
-const LABEL_VALUE = /^([A-Za-z][A-Za-z0-9 .()/°²µ%&+\-]{1,60}?)\s*[:\-]\s*(.{1,220})$/;
+const COLON_LABEL_VALUE = /^([A-Za-z][A-Za-z0-9 /°²µ%&()_.-]{1,40}?)\s*:\s*(.{1,220})$/;
+const DASH_LABEL_VALUE = /^([A-Za-z][A-Za-z0-9 /°²µ%&()_]{1,35}?)\s+[-–—]\s+(.{1,220})$/;
 
-function resolveLabel(label: string): { key: string; confidence: number } | null {
+const GENERIC_HEADINGS =
+  /^(?:installation(?:\s+(?:guide|instructions?|manual))?|user(?:\s+(?:guide|manual|instructions?))?|operating(?:\s+(?:instructions?|guide|conditions?|manual))?|instruction(?:\s+manual)?|instructions?|table\s+of\s+contents|contents|general(?:\s+(?:contents|information|characteristics|overview|description))?|presentation(?:\s+[ivx0-9]+)?|dimensions?(?:\s+and\s+weights?)?|overview|introduction|safety(?:\s+(?:clearances|instructions?|and\s+minimum\s+distances|information))?|technical\s+specifications?|specifications?|selection\s+table|tripping\s+curves|temperature\s+derating|catalogue\s+numbers?|catalog\s+numbers?|accessories(?:\s+overview)?|notes?|index|annex|appendix|warranty(?:\s+information)?|wiring\s+diagrams?|circuit\s+diagrams?|connections?|functions?\s+and\s+characteristics?)$/i;
+
+export function isGenericHeading(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed) return false;
+  if (trimmed.length < 3 || trimmed.length > 120) return true;
+  if (GENERIC_HEADINGS.test(trimmed)) return true;
+  // Section bookmarks or diagram labels like B-1, A-2, DB127543, pure numbers, etc.
+  if (/^[A-Z]-\d+$/i.test(trimmed) || /^[A-Z]{1,2}\d{4,8}$/i.test(trimmed) || /^\d+$/.test(trimmed)) return true;
+  return false;
+}
+
+export function parseLabelValue(line: string): { label: string; rawValue: string; isExplicitColon: boolean } | null {
+  // Case A: Prefer explicit colon-based labels
+  const colonMatch = line.match(COLON_LABEL_VALUE);
+  if (colonMatch) {
+    const label = colonMatch[1]!.trim();
+    const rawValue = colonMatch[2]!.trim();
+    // Reject labels that end with sentence prepositions or conjunctions
+    if (/\b(when|where|between|is|are|and|or|the|with|from|to|for|in|on|at|by)\b$/i.test(label)) return null;
+    return { label, rawValue, isExplicitColon: true };
+  }
+
+  // Case B: Dash-delimited with strict whitespace boundaries
+  const dashMatch = line.match(DASH_LABEL_VALUE);
+  if (dashMatch) {
+    const label = dashMatch[1]!.trim();
+    const rawValue = dashMatch[2]!.trim();
+    // Must not end with a preposition/conjunction, and must not be a generic document heading
+    if (/\b(when|where|between|is|are|and|or|the|with|from|to|for|in|on|at|by)\b$/i.test(label)) return null;
+    if (isGenericHeading(label)) return null;
+    // Value must not start with another dash (e.g. -25)
+    if (/^[-–—]/.test(rawValue)) return null;
+    return { label, rawValue, isExplicitColon: false };
+  }
+
+  return null;
+}
+
+export function resolveLabel(label: string): { key: string; confidence: number } | null {
   const direct = resolveHeader(label);
   if (direct) return direct;
   const normalised = normaliseHeader(label);
@@ -91,17 +132,44 @@ export function extractFromPdfPages(pages: PdfPage[]): {
     for (let i = 0; i < page.lines.length; i++) {
       const line = page.lines[i]!;
       const skuMatch = line.match(SKU_LINE);
-      if (skuMatch) skus.add(skuMatch[1]!.trim());
+      if (skuMatch) {
+        const skuValue = skuMatch[1]!.trim();
+        skus.add(skuValue);
+        // Preserve the part number as an evidence claim even when it is the only
+        // product identifier on the page and no "SKU: ..." label parser ran.
+        if (!fields.has('sku')) {
+          const def = ATTRIBUTE_BY_KEY['sku'];
+          if (def) {
+            fields.set('sku', {
+              key: 'sku',
+              label: def.label,
+              group: def.group,
+              unit: null,
+              dataType: def.dataType,
+              value: skuValue,
+              rawValue: line,
+              sourceContext: line.slice(0, 800),
+              confidence: 0.8,
+              locator: { page: page.page },
+              extractionMethod: 'deterministic',
+            });
+          }
+        }
+      }
 
-      const kv = line.match(LABEL_VALUE);
+      const kv = parseLabelValue(line);
       if (!kv) continue;
-      const label = kv[1]!.trim();
-      const rawValue = kv[2]!.trim();
-      if (!rawValue || /^(yes|no)$/i.test(rawValue) === false && rawValue.length < 1) continue;
+      const label = kv.label;
+      const rawValue = kv.rawValue;
+      if (!rawValue || (/^(yes|no)$/i.test(rawValue) === false && rawValue.length < 1)) continue;
       const resolved = resolveLabel(label);
       if (!resolved) continue;
+      // Dash-delimited labels require higher confidence match to prevent ambiguity
+      if (!kv.isExplicitColon && resolved.confidence < 0.8) continue;
       const def = ATTRIBUTE_BY_KEY[resolved.key];
       if (!def || fields.has(def.key)) continue;
+      // For numeric attributes in dash-delimited lines, require at least one digit in the value
+      if (!kv.isExplicitColon && def.dataType === 'number' && !/\d/.test(rawValue)) continue;
       const parsed = parseValue(def, rawValue);
       if (!parsed.value) continue;
       fields.set(def.key, {
@@ -112,8 +180,10 @@ export function extractFromPdfPages(pages: PdfPage[]): {
         dataType: def.dataType,
         value: parsed.value,
         rawValue,
+        sourceContext: line.slice(0, 800),
         confidence: Math.min(0.9, resolved.confidence * parsed.confidence),
         locator: { page: page.page },
+        extractionMethod: 'deterministic',
         warning: parsed.warning,
       });
     }
@@ -129,7 +199,13 @@ export function extractFromPdfPages(pages: PdfPage[]): {
     const core = new Map([...fields.entries()].filter(([key]) => CORE_KEYS.has(key)));
     if (!core.has('name')) {
       const candidate = page.lines.find(
-        (l) => l.length > 4 && l.length < 120 && !l.includes(':') && !SKU_LINE.test(l) && !/^\d+$/.test(l),
+        (l) =>
+          l.length > 4 &&
+          l.length < 120 &&
+          !l.includes(':') &&
+          !SKU_LINE.test(l) &&
+          !/^\d+$/.test(l) &&
+          !isGenericHeading(l),
       );
       if (candidate) {
         core.set('name', {
@@ -140,18 +216,31 @@ export function extractFromPdfPages(pages: PdfPage[]): {
           dataType: 'string',
           value: candidate,
           rawValue: candidate,
+          sourceContext: candidate.slice(0, 800),
           confidence: 0.55,
           locator: { page: page.page },
+          extractionMethod: 'deterministic',
           warning: 'Product name inferred from the page heading',
         });
       }
     }
 
     const sku = core.get('sku')?.value ?? [...skus][0] ?? '';
-    const name = core.get('name')?.value ?? '';
+    const name = core.get('name')?.value ?? (sku ? `Product ${sku}` : '');
     if (!sku && !name) continue;
+    if (name && isGenericHeading(name)) continue;
 
     const attributes = [...fields.values()].filter((f) => !CORE_KEYS.has(f.key));
+
+    // If there is no manufacturer part number/SKU on the page, require strong identity:
+    // a non-generic name and at least 2 distinct technical attributes.
+    if (!sku) {
+      if (attributes.length < 2) continue;
+      if (core.get('name')?.warning && (name.length < 5 || isGenericHeading(name))) {
+        continue;
+      }
+    }
+
     for (const f of [...fields.values(), ...attributes]) {
       if (f.warning) pageWarnings.push(`${f.label} (page ${page.page}): ${f.warning}`);
     }
@@ -194,7 +283,19 @@ export function extractPdfTables(pages: PdfPage[]): {
   let rowsSeen = 0;
   for (const sheet of pagesAsSheets(pages)) {
     if (!detectHeader(sheet.rows)) continue;
+    const page = Number(/^page (\d+)$/.exec(sheet.name)?.[1] ?? 0) || null;
     const res = extractFromSheet(sheet);
+    // Table rows come from one PDF page. Add the page to every locator so a reviewer
+    // can open the exact page instead of only a synthetic sheet/row combination.
+    for (const product of res.products) {
+      if (page != null) {
+        product.locator = { ...product.locator, page };
+        for (const field of [...product.sources, ...product.attributes]) {
+          field.locator = { ...field.locator, page };
+        }
+        product.extractionMethod = 'deterministic';
+      }
+    }
     all.push(...res.products);
     warnings.push(...res.warnings);
     sheets.push(...res.sheets);

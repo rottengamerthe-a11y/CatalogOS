@@ -79,7 +79,7 @@ export default function ProjectPage() {
     queryFn: () => api<JobWithFile[]>(`/api/projects/${projectId}/jobs`),
     enabled: Boolean(projectId),
     refetchInterval: (query) =>
-      (query.state.data ?? []).some((job) => job.status === 'queued' || job.status === 'running') ? 2000 : false,
+      (query.state.data ?? []).some((job) => job.status === 'queued' || job.status === 'processing') ? 2000 : false,
   });
   const jobs = jobsQuery.data ?? [];
 
@@ -96,6 +96,8 @@ export default function ProjectPage() {
   const criticalIssues = (summary?.issues ?? [])
     .filter((issue) => issue.severity === 'critical')
     .reduce((sum, issue) => sum + issue.n, 0);
+  const evidence = summary?.evidence ?? { verified: 0, unverified: 0, conflict: 0, approved: 0, rejected: 0 };
+  const productStats = summary?.products ?? { total: 0, needs_review: 0, approved: 0, potential_duplicates: 0 };
 
   const invalidateProjectData = () => {
     queryClient.invalidateQueries({ queryKey: ['files', projectId] });
@@ -111,7 +113,7 @@ export default function ProjectPage() {
   const startProcessing = useMutation({
     mutationFn: (fileId: string) => api(`/api/files/${fileId}/process`, { method: 'POST' }),
     onSuccess: () => {
-      toast.success('Processing queued', 'The extraction job will start shortly.');
+      toast.success('Processing queued', 'The document job will start shortly.');
       invalidateProjectData();
     },
     onError: (error: Error) => toast.error('Could not queue processing', error.message),
@@ -120,7 +122,7 @@ export default function ProjectPage() {
   const retryJob = useMutation({
     mutationFn: (jobId: string) => api(`/api/jobs/${jobId}/retry`, { method: 'POST' }),
     onSuccess: () => {
-      toast.success('Job re-queued', 'Extraction will run again with the stored original.');
+      toast.success('Job re-queued', 'Processing will run again with the stored original.');
       invalidateProjectData();
     },
     onError: (error: Error) => toast.error('Could not retry job', error.message),
@@ -271,6 +273,26 @@ export default function ProjectPage() {
               tone={criticalIssues > 0 ? 'danger' : 'success'}
             />
           </div>
+          <div className="border-t border-line px-4 py-3">
+            <div className="flex items-center justify-between">
+              <span className="label-mono">Evidence</span>
+              <span className="font-mono text-[10px] text-muted">{productStats.needs_review} product(s) awaiting review</span>
+            </div>
+            <div className="mt-2 grid grid-cols-2 gap-1.5 sm:grid-cols-3 lg:grid-cols-2">
+              {[
+                { label: 'Verified', value: evidence.verified, tone: 'info' as const },
+                { label: 'Needs review', value: evidence.unverified, tone: 'warning' as const },
+                { label: 'Conflicting', value: evidence.conflict, tone: 'danger' as const },
+                { label: 'Approved', value: evidence.approved, tone: 'success' as const },
+                { label: 'Potential duplicates', value: productStats.potential_duplicates, tone: 'warning' as const },
+              ].map((item) => (
+                <div key={item.label} className="flex items-center justify-between rounded-sm border border-line px-2 py-1">
+                  <span className="text-2xs text-muted">{item.label}</span>
+                  <Badge tone={item.value > 0 ? item.tone : 'neutral'}>{item.value}</Badge>
+                </div>
+              ))}
+            </div>
+          </div>
           <div className="space-y-2 border-t border-line px-4 py-3">
             <Link
               to={`/projects/${project.id}/validation`}
@@ -279,6 +301,16 @@ export default function ProjectPage() {
               <span className="flex items-center gap-2 text-ink-soft">
                 <AlertTriangle className="h-3.5 w-3.5 text-muted" />
                 Open the validation queue
+              </span>
+              <ArrowRight className="h-3.5 w-3.5 text-line-strong group-hover:text-accent" />
+            </Link>
+            <Link
+              to={`/projects/${project.id}/products?evidence=conflict`}
+              className="group flex items-center justify-between rounded-sm border border-line bg-paper/60 px-3 py-2 text-[13px] hover:border-ink/30"
+            >
+              <span className="flex items-center gap-2 text-ink-soft">
+                <FileText className="h-3.5 w-3.5 text-muted" />
+                Review evidence and conflicts
               </span>
               <ArrowRight className="h-3.5 w-3.5 text-line-strong group-hover:text-accent" />
             </Link>
@@ -322,14 +354,14 @@ export default function ProjectPage() {
           <EmptyState
             icon={<UploadCloud className="h-5 w-5" />}
             title="No source documents yet"
-            description="Upload an XLSX or CSV price list, a PDF datasheet or a ZIP of datasheets to start extraction."
+            description="Upload an XLSX, XLS, or CSV price list, or a PDF datasheet to start extraction."
           />
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full min-w-[880px] border-collapse text-left">
               <thead>
                 <tr className="border-b border-line bg-paper/60">
-                  {['File', 'Size', 'Uploaded', 'Extraction', 'Result', ''].map((heading) => (
+                  {['File', 'Size', 'Uploaded', 'Processing', 'Metadata', ''].map((heading) => (
                     <th key={heading} className="px-4 py-2 text-left font-mono text-[10px] uppercase tracking-[0.12em] text-muted">
                       {heading}
                     </th>
@@ -357,11 +389,29 @@ export default function ProjectPage() {
                       <td className="whitespace-nowrap px-4 py-3 font-mono text-2xs text-muted">{formatBytes(file.sizeBytes)}</td>
                       <td className="whitespace-nowrap px-4 py-3 text-2xs text-muted">{formatRelative(file.createdAt)}</td>
                       <td className="px-4 py-3">
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin text-accent" /> : null}
                           <StatusPill status={file.status} />
+                          {job?.status === 'completed' &&
+                            (job.stats?.outcomeKind === 'zero_products' ||
+                              job.stats?.recognized === false ||
+                              (job.stats?.productsCreated ?? 0) +
+                                (job.stats?.productsUpdated ?? 0) +
+                                (job.stats?.productsUnchanged ?? 0) ===
+                                0) && (
+                              <span className="inline-flex items-center rounded-md border border-warn/25 bg-warn-soft px-2 py-0.5 font-mono text-[10px] font-medium text-warn">
+                                zero products
+                              </span>
+                            )}
+                          {job?.status === 'completed' &&
+                            job.stats?.outcomeKind !== 'zero_products' &&
+                            (job.stats?.reviewRequired || (job.stats?.warnings?.length ?? 0) > 0) && (
+                              <span className="inline-flex items-center rounded-md border border-warn/25 bg-warn-soft px-2 py-0.5 font-mono text-[10px] font-medium text-warn">
+                                needs review
+                              </span>
+                            )}
                         </div>
-                        {job && job.status === 'running' && (
+                        {job && job.status === 'processing' && (
                           <div className="mt-1.5 w-40">
                             <div className="h-1 overflow-hidden rounded-full bg-ink/[0.07]">
                               <div className="h-full bg-accent transition-[width]" style={{ width: `${job.progress}%` }} />
@@ -380,16 +430,59 @@ export default function ProjectPage() {
                       <td className="px-4 py-3">
                         {file.status === 'failed' ? (
                           <p className="max-w-[300px] text-2xs leading-4 text-danger">{file.errorMessage ?? job?.error ?? 'Processing failed'}</p>
-                        ) : job?.stats && job.status === 'succeeded' ? (
+                        ) : job?.stats && job.status === 'completed' ? (
                           <div className="space-y-0.5 text-2xs text-muted">
                             <div className="font-mono text-ink-soft">
-                              {job.stats.productsCreated ?? 0} created · {job.stats.productsUpdated ?? 0} updated
+                              {job.stats.format ? job.stats.format.toUpperCase() : 'Document'}
+                              {job.stats.pages ? ` · ${job.stats.pages} page${job.stats.pages === 1 ? '' : 's'}` : ''}
+                              {job.stats.sheetNames?.length
+                                ? ` · ${job.stats.sheetNames.length} sheet${job.stats.sheetNames.length === 1 ? '' : 's'}`
+                                : ''}
+                              {job.stats.rowCount != null ? ` · ${job.stats.rowCount} rows` : ''}
+                              {job.stats.columnCount != null ? ` · ${job.stats.columnCount} columns` : ''}
                             </div>
-                            <div>
-                              {job.stats.rowsSeen ?? 0} rows · {job.stats.attributesExtracted ?? 0} attributes ·{' '}
-                              {job.stats.issuesRaised ?? 0} issues
-                            </div>
-                            {job.stats.provider && <div className="font-mono text-[10px]">via {job.stats.provider}</div>}
+                            {job.stats.sheetNames?.length ? (
+                              <div className="max-w-[300px] truncate" title={job.stats.sheetNames.join(', ')}>
+                                Sheets: {job.stats.sheetNames.join(', ')}
+                              </div>
+                            ) : null}
+                            {(job.stats.productsCreated != null || job.stats.productsUpdated != null) && (
+                              <div className="font-mono text-2xs text-ink-soft">
+                                {job.stats.productsCreated ?? 0} created · {job.stats.productsUpdated ?? 0} updated
+                                {job.stats.conflicts ? ` · ${job.stats.conflicts} conflicts` : ''}
+                                {job.stats.unverifiedFields ? ` · ${job.stats.unverifiedFields} need review` : ''}
+                                {job.stats.aiUsed ? ` · ${job.stats.provider ?? 'AI'} assisted` : ''}
+                              </div>
+                            )}
+                            {job.stats.usage && job.stats.usage.totalTokens > 0 && (
+                              <div className="font-mono text-[10px] text-muted">
+                                {job.stats.usage.requests} AI request(s) · {job.stats.usage.totalTokens} tokens
+                              </div>
+                            )}
+                            {((job.stats.productsCreated ?? 0) +
+                              (job.stats.productsUpdated ?? 0) +
+                              (job.stats.productsUnchanged ?? 0) ===
+                              0 ||
+                              job.stats.outcomeKind === 'zero_products' ||
+                              job.stats.recognized === false) && (
+                              <div className="text-2xs font-medium text-warn">
+                                No product records were recognised. Manual review or XLSX/CSV upload is required.
+                              </div>
+                            )}
+                            {job.stats.outcomeKind === 'partial_with_warnings' && (
+                              <div className="text-2xs font-medium text-warn">
+                                Partial extraction — manual review required; extracted records may be incomplete.
+                              </div>
+                            )}
+                            {(job.stats.warnings ?? []).length > 0 && (
+                              <ul className="max-w-[360px] list-disc space-y-0.5 pl-4 text-warn">
+                                {(job.stats.warnings ?? []).map((w, idx) => (
+                                  <li key={idx} className="break-words">
+                                    {w}
+                                  </li>
+                                ))}
+                              </ul>
+                            )}
                           </div>
                         ) : (
                           <span className="text-2xs text-muted">—</span>
@@ -421,7 +514,7 @@ export default function ProjectPage() {
                             size="icon"
                             title="Retry last job"
                             aria-label={`Retry last job for ${file.fileName}`}
-                            disabled={!job || job.status === 'queued' || job.status === 'running'}
+                            disabled={!job || job.status === 'queued' || job.status === 'processing'}
                             loading={retryJob.isPending && retryJob.variables === job?.id}
                             onClick={() => job && retryJob.mutate(job.id)}
                           >

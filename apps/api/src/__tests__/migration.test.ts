@@ -1,10 +1,10 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { PGlite } from '@electric-sql/pglite';
 import { buildApp } from '../app.js';
-import { getDb, migrate, type Db } from '../db/index.js';
+import { getDb, migrate, resolveMigrationsDir, type Db } from '../db/index.js';
 import { hashInviteToken } from '../lib/invitations.js';
 import { env } from '../env.js';
 
@@ -87,6 +87,16 @@ describe('migration 0004 on a fresh database', () => {
         '0002_session_versioning.sql',
         '0003_invitations.sql',
         '0004_invitation_lifecycle.sql',
+        '0005_document_ingestion.sql',
+        '0006_extraction_evidence.sql',
+        '0007_product_management.sql',
+        '0008_extraction_row_outcomes.sql',
+        '0009_validation_issue_file_provenance.sql',
+        '0010_persistence_integrity.sql',
+        '0011_product_identity_separation.sql',
+        '0012_manual_identity_status.sql',
+        '0013_worker_job_leases.sql',
+        '0014_retry_attempt_counters.sql',
       ]);
 
       const columns = await db.query<{ column_name: string; is_nullable: string }>(
@@ -107,7 +117,7 @@ describe('migration 0004 on a fresh database', () => {
       await migrate(db);
 
       const count = await db.one<{ n: number }>('select count(*)::int as n from _migrations');
-      expect(count?.n).toBe(4);
+      expect(count?.n).toBe(14);
       expect(
         await db.one(
           `select 1 as x from pg_indexes
@@ -121,6 +131,136 @@ describe('migration 0004 on a fresh database', () => {
           `select 1 as x from pg_constraint
             where conname = 'invitations_expiry_after_creation'
               and conrelid = 'invitations'::regclass
+              and contype = 'c'`,
+        ),
+      ).toBeTruthy();
+
+      // Phase 3A schema: document format/metadata columns, the ingestion status
+      // vocabulary and the one-active-job-per-file guarantee.
+      const documentColumns = await db.query<{ column_name: string }>(
+        `select column_name
+           from information_schema.columns
+          where table_schema = 'public'
+            and table_name = 'uploaded_files'
+            and column_name in ('format', 'metadata')
+          order by column_name`,
+      );
+      expect(documentColumns.map((row) => row.column_name)).toEqual(['format', 'metadata']);
+      expect(
+        await db.one(
+          `select 1 as x from pg_constraint
+            where conname = 'ingestion_jobs_status_check'
+              and conrelid = 'ingestion_jobs'::regclass
+              and contype = 'c'`,
+        ),
+      ).toBeTruthy();
+      expect(
+        await db.one(
+          `select 1 as x from pg_indexes
+            where schemaname = 'public'
+              and tablename = 'ingestion_jobs'
+              and indexname = 'ingestion_jobs_one_active_file_idx'`,
+        ),
+      ).toBeTruthy();
+
+      // Phase 3B schema: claims carry raw and normalised values, method, evidence
+      // state and review metadata; canonical attributes record their evidence too.
+      const claimColumns = await db.query<{ column_name: string }>(
+        `select column_name
+           from information_schema.columns
+          where table_schema = 'public'
+            and table_name = 'product_sources'
+            and column_name in (
+              'normalized_value', 'unit', 'field_label', 'source_context', 'extraction_method',
+              'provider', 'evidence_status', 'job_id', 'reviewed_by', 'reviewed_at', 'updated_at'
+            )
+          order by column_name`,
+      );
+      expect(claimColumns.map((row) => row.column_name)).toEqual([
+        'evidence_status',
+        'extraction_method',
+        'field_label',
+        'job_id',
+        'normalized_value',
+        'provider',
+        'reviewed_at',
+        'reviewed_by',
+        'source_context',
+        'unit',
+        'updated_at',
+      ]);
+      const attributeColumns = await db.query<{ column_name: string }>(
+        `select column_name
+           from information_schema.columns
+          where table_schema = 'public'
+            and table_name = 'product_attributes'
+            and column_name in ('raw_value', 'source_context', 'extraction_method', 'provider', 'evidence_status')
+          order by column_name`,
+      );
+      expect(attributeColumns.map((row) => row.column_name)).toEqual([
+        'evidence_status',
+        'extraction_method',
+        'provider',
+        'raw_value',
+        'source_context',
+      ]);
+      expect(
+        await db.one(
+          `select 1 as x from pg_constraint
+            where conname = 'product_sources_evidence_status_check'
+              and conrelid = 'product_sources'::regclass
+              and contype = 'c'`,
+        ),
+      ).toBeTruthy();
+
+      // Phase 3C schema: manual overrides keep the evidence link, categories and
+      // attribute definitions are relational, and merges leave a durable ledger.
+      const manualColumns = await db.query<{ column_name: string }>(
+        `select column_name
+           from information_schema.columns
+          where table_schema = 'public'
+            and table_name = 'product_attributes'
+            and column_name in ('value_source', 'manual_value', 'manual_edited_by', 'manual_edited_at')
+          order by column_name`,
+      );
+      expect(manualColumns.map((row) => row.column_name)).toEqual([
+        'manual_edited_at',
+        'manual_edited_by',
+        'manual_value',
+        'value_source',
+      ]);
+      const pimTables = await db.query<{ table_name: string }>(
+        `select table_name
+           from information_schema.tables
+          where table_schema = 'public'
+            and table_name in ('attribute_templates', 'product_categories', 'category_attributes', 'product_merge_events')
+          order by table_name`,
+      );
+      expect(pimTables.map((row) => row.table_name)).toEqual([
+        'attribute_templates',
+        'category_attributes',
+        'product_categories',
+        'product_merge_events',
+      ]);
+      expect(
+        await db.one(
+          `select 1 as x from information_schema.columns
+            where table_schema = 'public' and table_name = 'products' and column_name = 'category_id'`,
+        ),
+      ).toBeTruthy();
+      expect(
+        await db.one(
+          `select 1 as x from pg_indexes
+            where schemaname = 'public'
+              and tablename = 'product_categories'
+              and indexname = 'product_categories_sibling_name_idx'`,
+        ),
+      ).toBeTruthy();
+      expect(
+        await db.one(
+          `select 1 as x from pg_constraint
+            where conname = 'product_attributes_value_source_check'
+              and conrelid = 'product_attributes'::regclass
               and contype = 'c'`,
         ),
       ).toBeTruthy();
@@ -252,6 +392,16 @@ describe('migration 0004 from a populated pre-0004 database', () => {
       '0002_session_versioning.sql',
       '0003_invitations.sql',
       '0004_invitation_lifecycle.sql',
+      '0005_document_ingestion.sql',
+      '0006_extraction_evidence.sql',
+      '0007_product_management.sql',
+      '0008_extraction_row_outcomes.sql',
+      '0009_validation_issue_file_provenance.sql',
+      '0010_persistence_integrity.sql',
+      '0011_product_identity_separation.sql',
+      '0012_manual_identity_status.sql',
+      '0013_worker_job_leases.sql',
+      '0014_retry_attempt_counters.sql',
     ]);
 
     const userColumn = await db.one<{ is_nullable: string }>(
@@ -400,5 +550,86 @@ describe('migration 0004 from a populated pre-0004 database', () => {
         where conname = 'invitations_expiry_after_creation' and conrelid = 'invitations'::regclass`,
     );
     expect(constraints).toHaveLength(1);
+  });
+});
+
+describe('migration directory resolution', () => {
+  it('finds the repository migrations by walking up from the API workspace', () => {
+    const dir = resolveMigrationsDir();
+    expect(existsSync(path.join(dir, '0001_init.sql'))).toBe(true);
+  });
+
+  it('honours MIGRATIONS_DIR and applies migrations from there', async () => {
+    const customDir = path.join(env.dataDir, 'custom-migrations');
+    mkdirSync(customDir, { recursive: true });
+    writeFileSync(
+      path.join(customDir, '0001_custom.sql'),
+      'create table custom_marker (id int primary key);',
+    );
+
+    const previous = process.env.MIGRATIONS_DIR;
+    process.env.MIGRATIONS_DIR = customDir;
+    const dataDir = path.join(env.dataDir, 'custom-migration-db');
+    mkdirSync(dataDir, { recursive: true });
+    const db = await openPglite(dataDir);
+    try {
+      await migrate(db);
+      expect(
+        await db.one(
+          `select 1 as x from information_schema.tables
+            where table_schema = 'public' and table_name = 'custom_marker'`,
+        ),
+      ).toBeTruthy();
+      const applied = await db.query<{ name: string }>('select name from _migrations order by name');
+      expect(applied.map((row) => row.name)).toEqual(['0001_custom.sql']);
+    } finally {
+      await db.close();
+      if (previous === undefined) delete process.env.MIGRATIONS_DIR;
+      else process.env.MIGRATIONS_DIR = previous;
+    }
+  });
+
+  it('fails with a clear error when the configured directory is missing', async () => {
+    const previous = process.env.MIGRATIONS_DIR;
+    process.env.MIGRATIONS_DIR = path.join(env.dataDir, 'missing-migrations');
+    const dataDir = path.join(env.dataDir, 'missing-migration-db');
+    mkdirSync(dataDir, { recursive: true });
+    const db = await openPglite(dataDir);
+    try {
+      await expect(migrate(db)).rejects.toThrow(/Migrations directory not found/);
+    } finally {
+      await db.close();
+      if (previous === undefined) delete process.env.MIGRATIONS_DIR;
+      else process.env.MIGRATIONS_DIR = previous;
+    }
+  });
+});
+
+describe('local auth.uid() compatibility', () => {
+  it('does not replace an auth.uid() that already exists', async () => {
+    const dataDir = path.join(env.dataDir, 'existing-auth-uid');
+    mkdirSync(dataDir, { recursive: true });
+    const db = await openPglite(dataDir);
+    try {
+      const sentinel = '11111111-1111-1111-1111-111111111111';
+      await db.exec(`
+        create schema if not exists auth;
+        create function auth.uid() returns uuid language sql stable as $$
+          select '${sentinel}'::uuid
+        $$;
+      `);
+
+      await migrate(db);
+
+      const fn = await db.one<{ src: string }>(
+        `select p.prosrc as src
+           from pg_proc p
+           join pg_namespace n on n.oid = p.pronamespace
+          where n.nspname = 'auth' and p.proname = 'uid'`,
+      );
+      expect(fn?.src).toContain(sentinel);
+    } finally {
+      await db.close();
+    }
   });
 });

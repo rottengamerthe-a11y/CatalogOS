@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -9,6 +9,8 @@ import {
   ClipboardCheck,
   ExternalLink,
   FileText,
+  FolderTree,
+  GitMerge,
   History,
   Layers,
   Link2,
@@ -21,11 +23,25 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import type { ClassificationMapping, ProductSource, ProductStatus } from '@catalogos/shared';
+import type {
+  CategoryTreeNode,
+  ClassificationMapping,
+  EvidenceStatus,
+  ProductSource,
+  ProductStatus,
+} from '@catalogos/shared';
 import { api } from '@/lib/api';
+import { useAuth } from '@/lib/auth';
 import { cn, formatDateTime, formatRelative, titleCase } from '@/lib/format';
+import { getNameResolutionMeta } from '@/lib/identity';
 import { toast } from '@/lib/toast';
-import type { EtimClassItem, ProductDetailResponse } from '@/lib/types';
+import type {
+  CategoryTreeResponse,
+  DuplicateCandidatesResponse,
+  EtimClassItem,
+  ProductDetailResponse,
+  ProductMergeResult,
+} from '@/lib/types';
 import {
   Badge,
   Button,
@@ -59,18 +75,92 @@ function locatorLabel(locator: Record<string, unknown> | null | undefined): stri
   return null;
 }
 
+function evidenceTone(status: EvidenceStatus | string): 'neutral' | 'success' | 'warning' | 'danger' | 'info' {
+  switch (status) {
+    case 'approved':
+      return 'success';
+    case 'verified':
+      return 'info';
+    case 'conflict':
+      return 'danger';
+    case 'unverified':
+      return 'warning';
+    case 'rejected':
+      return 'neutral';
+    default:
+      return 'neutral';
+  }
+}
+
+function evidenceLabel(status: EvidenceStatus | string): string {
+  return status === 'unverified' ? 'needs review' : status;
+}
+
+function formatConditionEntries(
+  conditions?: Record<string, string | null | undefined> | null,
+  conditionSignature?: string,
+): Array<{ label: string; value: string }> {
+  if (conditions) {
+    const entries = Object.entries(conditions)
+      .filter(([, v]) => typeof v === 'string' && v.trim().length > 0)
+      .map(([k, v]) => ({ label: k, value: String(v).trim() }));
+    if (entries.length > 0) return entries;
+  }
+  if (conditionSignature && conditionSignature.trim().length > 0) {
+    return conditionSignature
+      .split('|')
+      .map((part) => {
+        const idx = part.indexOf('=');
+        return idx > 0
+          ? { label: part.slice(0, idx), value: part.slice(idx + 1) }
+          : { label: 'condition', value: part };
+      })
+      .filter((e) => e.value.length > 0);
+  }
+  return [];
+}
+
+interface FlatCategory {
+  node: CategoryTreeNode;
+  depth: number;
+}
+
+function flattenCategories(nodes: CategoryTreeNode[], depth = 0): FlatCategory[] {
+  const rows: FlatCategory[] = [];
+  for (const node of nodes) {
+    rows.push({ node, depth });
+    rows.push(...flattenCategories(node.children, depth + 1));
+  }
+  return rows;
+}
+
 export default function ProductDetailPage() {
   const { projectId = '', productId = '' } = useParams();
   const queryClient = useQueryClient();
+  const { hasRole, isInternal } = useAuth();
+  // Internal support can inspect evidence but cannot publish customer data.
+  const canReviewClaims = !isInternal && hasRole('owner', 'admin', 'editor');
+  const canMerge = !isInternal && hasRole('owner', 'admin', 'editor');
   const [tab, setTab] = useState<TabKey>('attributes');
   const [confirmApprove, setConfirmApprove] = useState(false);
   const [addAttributeOpen, setAddAttributeOpen] = useState(false);
-  const [editingKey, setEditingKey] = useState<string | null>(null);
+  const [editingAttrId, setEditingAttrId] = useState<string | null>(null);
   const [attributeDraft, setAttributeDraft] = useState({ value: '', unit: '' });
-  const [newAttribute, setNewAttribute] = useState({ key: '', value: '', unit: '' });
+  const [newAttribute, setNewAttribute] = useState({
+    key: '',
+    value: '',
+    unit: '',
+    voltage: '',
+    poles: '',
+    frequency: '',
+    configuration: '',
+  });
   const [classPickerOpen, setClassPickerOpen] = useState(false);
   const [classSearch, setClassSearch] = useState('');
-  const [core, setCore] = useState({ sku: '', name: '', brand: '', category: '', description: '' });
+  const [core, setCore] = useState({ sku: '', name: '', productFamily: '', brand: '', category: '', description: '' });
+  const [coreCategoryId, setCoreCategoryId] = useState('');
+  const [mergeOpen, setMergeOpen] = useState(false);
+  const [mergeSelection, setMergeSelection] = useState<Set<string>>(new Set());
 
   const { data: product, isLoading } = useQuery({
     queryKey: ['product', productId],
@@ -83,11 +173,26 @@ export default function ProductDetailPage() {
     setCore({
       sku: product.sku,
       name: product.name,
+      productFamily: product.productFamily ?? '',
       brand: product.brand ?? '',
       category: product.category ?? '',
       description: product.description ?? '',
     });
+    setCoreCategoryId(product.categoryId ?? '');
   }, [product?.id, product?.updatedAt]);
+
+  const { data: categoryTree } = useQuery({
+    queryKey: ['categories'],
+    queryFn: () => api<CategoryTreeResponse>('/api/categories'),
+  });
+  const categoryOptions = useMemo(() => flattenCategories(categoryTree?.items ?? []), [categoryTree]);
+
+  const { data: duplicateData, isFetching: duplicatesLoading } = useQuery({
+    queryKey: ['duplicates', productId],
+    queryFn: () => api<DuplicateCandidatesResponse>(`/api/products/${productId}/duplicates`),
+    enabled: mergeOpen && Boolean(productId),
+  });
+  const duplicateCandidates = duplicateData?.items ?? [];
 
   const { data: classes } = useQuery({
     queryKey: ['etim-classes', classSearch],
@@ -131,6 +236,34 @@ export default function ProductDetailPage() {
     onError: (error: Error) => toast.error('Could not resolve issue', error.message),
   });
 
+  const reviewClaim = useMutation({
+    mutationFn: (input: { sourceId: string; status: 'approved' | 'rejected' | 'unverified'; applyToProduct?: boolean }) =>
+      api<{ ok: boolean; applied: boolean }>(`/api/products/${productId}/sources/${input.sourceId}`, {
+        method: 'PATCH',
+        body: { status: input.status, applyToProduct: input.applyToProduct },
+      }),
+    onSuccess: (result, input) => {
+      toast.success(
+        input.status === 'approved' ? 'Evidence approved' : input.status === 'rejected' ? 'Evidence rejected' : 'Evidence marked unverified',
+        result.applied ? 'The verified value was applied to the product record.' : undefined,
+      );
+      invalidate();
+    },
+    onError: (error: Error) => toast.error('Could not review evidence', error.message),
+  });
+
+  const verifyAttribute = useMutation({
+    mutationFn: (attributeId: string) =>
+      api<{ ok: boolean }>(`/api/products/${productId}/attributes/${attributeId}/verify`, {
+        method: 'POST',
+      }),
+    onSuccess: () => {
+      toast.success('Attribute verified', 'Supporting source evidence confirmed without altering extracted provenance.');
+      invalidate();
+    },
+    onError: (error: Error) => toast.error('Could not verify attribute', error.message),
+  });
+
   const revalidate = useMutation({
     mutationFn: () => api<{ issues: unknown[] }>(`/api/products/${productId}/revalidate`, { method: 'POST' }),
     onSuccess: () => {
@@ -160,14 +293,40 @@ export default function ProductDetailPage() {
     onError: (error: Error) => toast.error('Could not approve classification', error.message),
   });
 
+  const mergeDuplicates = useMutation({
+    mutationFn: () =>
+      api<ProductMergeResult>('/api/products/merge', {
+        method: 'POST',
+        body: {
+          canonicalProductId: productId,
+          duplicateProductIds: [...mergeSelection],
+          confirm: true,
+        },
+      }),
+    onSuccess: (result) => {
+      toast.success(
+        `${result.merged} duplicate${result.merged === 1 ? '' : 's'} merged`,
+        `${result.movedClaims} source claim(s) and ${result.movedAttributes} attribute(s) moved; ${result.conflicts} conflict(s) kept for review.`,
+      );
+      setMergeOpen(false);
+      setMergeSelection(new Set());
+      invalidate();
+    },
+    onError: (error: Error) => toast.error('Could not merge products', error.message),
+  });
+
   const saveCore = () => {
     if (!product) return;
     const body: Record<string, unknown> = {};
     if (core.sku !== product.sku) body.sku = core.sku.trim();
     if (core.name !== product.name) body.name = core.name.trim();
+    if ((core.productFamily.trim() || null) !== (product.productFamily ?? null)) {
+      body.productFamily = core.productFamily.trim() || null;
+    }
     if ((core.brand || null) !== product.brand) body.brand = core.brand.trim() || null;
     if ((core.category || null) !== product.category) body.category = core.category.trim() || null;
     if ((core.description || null) !== product.description) body.description = core.description.trim() || null;
+    if ((coreCategoryId || null) !== (product.categoryId ?? null)) body.categoryId = coreCategoryId || null;
     if (Object.keys(body).length === 0) {
       toast.info('Nothing to save', 'No product fields were changed.');
       return;
@@ -175,9 +334,19 @@ export default function ProductDetailPage() {
     patch.mutate(body);
   };
 
-  const saveAttribute = (key: string) => {
-    patch.mutate({ attributes: [{ key, value: attributeDraft.value, unit: attributeDraft.unit || null }] });
-    setEditingKey(null);
+  const saveAttribute = (attribute: ProductDetailResponse['attributes'][number]) => {
+    patch.mutate({
+      attributes: [
+        {
+          id: attribute.id,
+          key: attribute.key,
+          conditionSignature: attribute.conditionSignature ?? '',
+          value: attributeDraft.value,
+          unit: attributeDraft.unit || null,
+        },
+      ],
+    });
+    setEditingAttrId(null);
   };
 
   if (isLoading || !product) {
@@ -200,9 +369,18 @@ export default function ProductDetailPage() {
   }
   const openIssues = product.issues.filter((issue) => issue.status === 'open');
   const criticalCount = openIssues.filter((issue) => issue.severity === 'critical').length;
+  const unverifiedAttrCount = product.attributes.filter(
+    (attribute) =>
+      attribute.status !== 'rejected' &&
+      attribute.value.trim() !== '' &&
+      (attribute.evidenceStatus === 'unverified' || attribute.evidenceStatus === 'conflict'),
+  ).length;
+  const approvalBlockers: string[] = [];
+  if (criticalCount > 0) approvalBlockers.push(`${criticalCount} open critical validation issue${criticalCount === 1 ? '' : 's'}`);
+  if (product.evidence.conflict > 0) approvalBlockers.push(`${product.evidence.conflict} conflicting source claim${product.evidence.conflict === 1 ? '' : 's'}`);
+  if (unverifiedAttrCount > 0) approvalBlockers.push(`${unverifiedAttrCount} unverified technical attribute${unverifiedAttrCount === 1 ? '' : 's'}`);
   const missingKeys = new Set(product.missingRequired);
-  const existingKeys = new Set(product.attributes.map((attribute) => attribute.key));
-  const addable = product.allowedAttributes.filter((definition) => !existingKeys.has(definition.key));
+  const addable = product.allowedAttributes;
   const base = `/projects/${product.projectId}`;
 
   const statusActions: { status: ProductStatus; label: string; variant: 'dark' | 'secondary' | 'ghost' }[] = [
@@ -225,8 +403,28 @@ export default function ProductDetailPage() {
           <h1 className="text-[26px] font-semibold leading-tight tracking-[-0.03em] text-ink">{product.name}</h1>
           <div className="mt-2 flex flex-wrap items-center gap-2">
             <StatusPill status={product.status} />
+            <Badge tone={getNameResolutionMeta(product.nameResolutionStatus).tone}>
+              {getNameResolutionMeta(product.nameResolutionStatus).label}
+            </Badge>
+            {product.productFamily && <Badge tone="neutral">Family: {product.productFamily}</Badge>}
             {product.brand && <Badge tone="neutral">{product.brand}</Badge>}
-            {product.category && <Badge tone="neutral">{product.category}</Badge>}
+            {(product.categoryPath || product.category) && (
+              <Badge tone={product.categoryId ? 'info' : 'neutral'}>
+                {product.categoryPath ?? product.category}
+              </Badge>
+            )}
+            {product.evidence.conflict > 0 && (
+              <Badge tone="danger" dot>
+                {product.evidence.conflict} conflicting value{product.evidence.conflict === 1 ? '' : 's'}
+              </Badge>
+            )}
+            {product.evidence.unverified > 0 && (
+              <Badge tone="warning" dot>
+                {product.evidence.unverified} need review
+              </Badge>
+            )}
+            {product.evidence.potentialDuplicate && <Badge tone="warning">Possible duplicate</Badge>}
+            {product.evidence.extractionMethods.includes('ai') && <Badge tone="accent">AI-assisted</Badge>}
             {criticalCount > 0 && (
               <Badge tone="danger" dot>
                 {criticalCount} critical issue{criticalCount === 1 ? '' : 's'}
@@ -240,6 +438,19 @@ export default function ProductDetailPage() {
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          {canMerge && (
+            <Button
+              variant="secondary"
+              size="sm"
+              icon={<GitMerge className="h-3.5 w-3.5" />}
+              onClick={() => {
+                setMergeSelection(new Set());
+                setMergeOpen(true);
+              }}
+            >
+              Find duplicates
+            </Button>
+          )}
           <Button variant="ghost" size="sm" icon={<RefreshCw className="h-3.5 w-3.5" />} onClick={() => revalidate.mutate()} loading={revalidate.isPending}>
             Re-run validation
           </Button>
@@ -275,14 +486,55 @@ export default function ProductDetailPage() {
             <Field label="Manufacturer part number" required htmlFor="product-sku">
               <Input id="product-sku" value={core.sku} onChange={(event) => setCore({ ...core, sku: event.target.value })} className="font-mono text-[13px]" />
             </Field>
-            <Field label="Product name" required htmlFor="product-name">
+            <Field
+              label="Product name"
+              required
+              htmlFor="product-name"
+              hint={getNameResolutionMeta(product.nameResolutionStatus).description}
+            >
               <Input id="product-name" value={core.name} onChange={(event) => setCore({ ...core, name: event.target.value })} />
+            </Field>
+            <Field
+              label="Product family"
+              htmlFor="product-family"
+              hint="Source-grounded family or series context, separate from taxonomy category."
+            >
+              <Input
+                id="product-family"
+                value={core.productFamily}
+                onChange={(event) => setCore({ ...core, productFamily: event.target.value })}
+                placeholder="Not extracted"
+              />
             </Field>
             <Field label="Brand" htmlFor="product-brand">
               <Input id="product-brand" value={core.brand} onChange={(event) => setCore({ ...core, brand: event.target.value })} placeholder="Not extracted" />
             </Field>
             <Field label="Category" htmlFor="product-category">
               <Input id="product-category" value={core.category} onChange={(event) => setCore({ ...core, category: event.target.value })} placeholder="Not extracted" />
+            </Field>
+            <Field
+              label="Structured category"
+              htmlFor="product-category-id"
+              hint="Links this record to the taxonomy so its required attributes are validated."
+            >
+              <Select
+                id="product-category-id"
+                value={coreCategoryId}
+                onChange={(event) => {
+                  const nextId = event.target.value;
+                  setCoreCategoryId(nextId);
+                  const node = categoryOptions.find((entry) => entry.node.id === nextId)?.node;
+                  if (node && !core.category.trim()) setCore({ ...core, category: node.name });
+                }}
+              >
+                <option value="">No structured category</option>
+                {categoryOptions.map(({ node, depth }) => (
+                  <option key={node.id} value={node.id}>
+                    {'— '.repeat(depth)}
+                    {node.name}
+                  </option>
+                ))}
+              </Select>
             </Field>
             <Field label="Description" htmlFor="product-description" className="sm:col-span-2">
               <Textarea
@@ -297,6 +549,20 @@ export default function ProductDetailPage() {
           {product.missingRequired.length > 0 && (
             <div className="border-t border-line bg-warn-soft/40 px-4 py-2.5 text-2xs text-warn">
               Missing required: {product.missingRequired.map((key) => titleCase(key.replace(/_/g, ' '))).join(', ')}
+            </div>
+          )}
+          {product.duplicateCandidates.length > 0 && (
+            <div className="border-t border-line bg-warn-soft/30 px-4 py-2.5 text-2xs text-warn">
+              Possible duplicate{product.duplicateCandidates.length === 1 ? '' : 's'}:{' '}
+              {product.duplicateCandidates.map((candidate, index) => (
+                <span key={candidate.id}>
+                  {index > 0 && ', '}
+                  <Link to={`${base}/products/${candidate.id}`} className="font-mono underline decoration-dotted">
+                    {candidate.sku || candidate.name}
+                  </Link>
+                </span>
+              ))}
+              . Records stay separate until a reviewer confirms they are the same product.
             </div>
           )}
         </Card>
@@ -335,6 +601,33 @@ export default function ProductDetailPage() {
                   <div className={cn('font-mono text-sm', item.label === 'Open issues' && item.value > 0 ? 'text-danger' : 'text-ink')}>{item.value}</div>
                 </div>
               ))}
+            </div>
+            <div className="border-t border-line px-4 py-3">
+              <div className="flex items-center justify-between">
+                <span className="label-mono">Evidence</span>
+                <span className="font-mono text-[10px] text-muted">
+                  {product.evidence.total} claim{product.evidence.total === 1 ? '' : 's'}
+                </span>
+              </div>
+              <div className="mt-2 grid grid-cols-2 gap-1.5">
+                {[
+                  { label: 'Verified', value: product.evidence.verified, tone: 'info' as const },
+                  { label: 'Needs review', value: product.evidence.unverified, tone: 'warning' as const },
+                  { label: 'Conflicting', value: product.evidence.conflict, tone: 'danger' as const },
+                  { label: 'Approved', value: product.evidence.approved, tone: 'success' as const },
+                  { label: 'Missing', value: product.evidence.missing, tone: 'warning' as const },
+                ].map((item) => (
+                  <div key={item.label} className="flex items-center justify-between rounded-sm border border-line px-2 py-1">
+                    <span className="text-2xs text-muted">{item.label}</span>
+                    <Badge tone={item.value > 0 ? item.tone : 'neutral'}>{item.value}</Badge>
+                  </div>
+                ))}
+              </div>
+              {product.evidence.extractionMethods.length > 0 && (
+                <p className="mt-2 text-2xs text-muted">
+                  Sources: {product.evidence.extractionMethods.map((method) => (method === 'ai' ? 'AI-assisted' : method)).join(', ')}
+                </p>
+              )}
             </div>
           </Card>
 
@@ -401,6 +694,12 @@ export default function ProductDetailPage() {
         </div>
       </div>
 
+      {approvalBlockers.length > 0 && (
+        <div className="mt-3 rounded-md border border-warn/30 bg-warn-soft/40 px-4 py-2.5 text-2xs text-warn">
+          <span className="font-medium">Approval &amp; export blocked:</span> Resolve {approvalBlockers.join('; ')} before approving this product.
+        </div>
+      )}
+
       <Card className="mt-3">
         <div className="px-4 pt-2">
           <Tabs
@@ -433,10 +732,10 @@ export default function ProductDetailPage() {
               />
             ) : (
               <div className="overflow-x-auto border-t border-line">
-                <table className="w-full min-w-[860px] border-collapse text-left">
+                <table className="w-full min-w-[960px] border-collapse text-left">
                   <thead>
                     <tr className="border-b border-line bg-paper/60">
-                      {['Attribute', 'Value', 'Confidence', 'Status', 'Source', ''].map((heading) => (
+                      {['Attribute', 'Conditions', 'Value', 'Confidence', 'Status', 'Source', ''].map((heading) => (
                         <th key={heading} className="px-4 py-2 font-mono text-[10px] uppercase tracking-[0.12em] text-muted">
                           {heading}
                         </th>
@@ -446,17 +745,48 @@ export default function ProductDetailPage() {
                   <tbody>
                     {[...grouped.entries()].map(([group, attributes]) => [
                       <tr key={`group-${group}`} className="border-b border-line bg-paper/80">
-                        <td colSpan={6} className="px-4 py-1.5 font-mono text-[10px] uppercase tracking-[0.14em] text-muted">
+                        <td colSpan={7} className="px-4 py-1.5 font-mono text-[10px] uppercase tracking-[0.14em] text-muted">
                           {group}
                         </td>
                       </tr>,
                       ...attributes.map((attribute) => {
-                        const editing = editingKey === attribute.key;
+                        const editing = editingAttrId === attribute.id;
+                        const condEntries = formatConditionEntries(attribute.conditions, attribute.conditionSignature);
+                        const matchingSources = product.sources.filter(
+                          (s) =>
+                            s.field === attribute.key &&
+                            (s.conditionSignature ?? '') === (attribute.conditionSignature ?? ''),
+                        );
                         return (
-                          <tr key={attribute.id} className={cn('border-b border-line/70', missingKeys.has(attribute.key) && 'bg-warn-soft/30')}>
+                          <tr
+                            key={attribute.id}
+                            className={cn(
+                              'border-b border-line/70',
+                              attribute.evidenceStatus === 'conflict'
+                                ? 'bg-danger-soft/20'
+                                : missingKeys.has(attribute.key) && 'bg-warn-soft/30',
+                            )}
+                          >
                             <td className="px-4 py-2.5">
                               <div className="text-[13px] text-ink">{attribute.label}</div>
                               <div className="font-mono text-[10px] text-muted">{attribute.key}</div>
+                            </td>
+                            <td className="px-4 py-2.5">
+                              {condEntries.length > 0 ? (
+                                <div className="flex flex-wrap gap-1">
+                                  {condEntries.map((entry) => (
+                                    <span
+                                      key={`${entry.label}-${entry.value}`}
+                                      className="inline-flex items-center rounded border border-line bg-paper px-1.5 py-0.5 font-mono text-[10px] text-ink-soft"
+                                      title={`${entry.label}: ${entry.value}`}
+                                    >
+                                      {entry.value}
+                                    </span>
+                                  ))}
+                                </div>
+                              ) : (
+                                <span className="font-mono text-[10px] text-muted">Unconditioned</span>
+                              )}
                             </td>
                             <td className="px-4 py-2.5">
                               {editing ? (
@@ -473,18 +803,40 @@ export default function ProductDetailPage() {
                                     className="h-7 w-14 font-mono text-2xs"
                                     placeholder="unit"
                                   />
-                                  <Button variant="ghost" size="icon" onClick={() => saveAttribute(attribute.key)} aria-label="Save attribute">
+                                  <Button variant="ghost" size="icon" onClick={() => saveAttribute(attribute)} aria-label="Save attribute">
                                     <Check className="h-3.5 w-3.5 text-signal" />
                                   </Button>
-                                  <Button variant="ghost" size="icon" onClick={() => setEditingKey(null)} aria-label="Cancel edit">
+                                  <Button variant="ghost" size="icon" onClick={() => setEditingAttrId(null)} aria-label="Cancel edit">
                                     <X className="h-3.5 w-3.5" />
                                   </Button>
                                 </div>
                               ) : (
-                                <span className="font-mono text-[13px] text-ink">
-                                  {attribute.value}
-                                  {attribute.unit ? <span className="ml-1 text-muted">{attribute.unit}</span> : null}
-                                </span>
+                                <>
+                                  <span className="font-mono text-[13px] text-ink">
+                                    {attribute.value}
+                                    {attribute.unit ? <span className="ml-1 text-muted">{attribute.unit}</span> : null}
+                                  </span>
+                                  {attribute.valueSource === 'manual' && (
+                                    <span
+                                      className="ml-1.5 inline-flex align-middle"
+                                      title={
+                                        attribute.manualEditedAt
+                                          ? `Typed manually ${formatRelative(attribute.manualEditedAt)}; the original claim is retained.`
+                                          : 'Typed manually; the original claim is retained.'
+                                      }
+                                    >
+                                      <Badge tone="accent">manual</Badge>
+                                    </span>
+                                  )}
+                                  {attribute.rawValue && attribute.rawValue.trim() !== attribute.value.trim() && (
+                                    <div
+                                      className="mt-0.5 max-w-[220px] truncate font-mono text-[10px] text-muted"
+                                      title={attribute.sourceContext ?? attribute.rawValue}
+                                    >
+                                      source: {attribute.rawValue}
+                                    </div>
+                                  )}
+                                </>
                               )}
                             </td>
                             <td className="px-4 py-2.5">
@@ -498,9 +850,12 @@ export default function ProductDetailPage() {
                               </span>
                             </td>
                             <td className="px-4 py-2.5">
-                              <Badge tone={attribute.status === 'approved' ? 'success' : attribute.status === 'suggested' ? 'warning' : 'neutral'}>
-                                {attribute.status}
-                              </Badge>
+                              <div className="flex flex-col items-start gap-1">
+                                <Badge tone={attribute.status === 'approved' ? 'success' : attribute.status === 'suggested' ? 'warning' : 'neutral'}>
+                                  {attribute.status}
+                                </Badge>
+                                <Badge tone={evidenceTone(attribute.evidenceStatus)}>{evidenceLabel(attribute.evidenceStatus)}</Badge>
+                              </div>
                             </td>
                             <td className="px-4 py-2.5">
                               {attribute.sourceFileName ? (
@@ -511,6 +866,18 @@ export default function ProductDetailPage() {
                                       {attribute.sourceFileName}
                                     </div>
                                     <div className="font-mono text-[10px] text-muted">{locatorLabel(attribute.sourceLocator) ?? 'no locator'}</div>
+                                    {matchingSources.length > 1 && (
+                                      <button
+                                        type="button"
+                                        onClick={() => setTab('sources')}
+                                        className="font-mono text-[10px] text-accent hover:underline"
+                                      >
+                                        +{matchingSources.length - 1} more claim{matchingSources.length - 1 === 1 ? '' : 's'}
+                                      </button>
+                                    )}
+                                    {attribute.valueSource === 'manual' && (
+                                      <div className="font-mono text-[10px] text-accent">claim retained</div>
+                                    )}
                                   </div>
                                 </div>
                               ) : (
@@ -518,17 +885,33 @@ export default function ProductDetailPage() {
                               )}
                             </td>
                             <td className="px-4 py-2.5 text-right">
-                              <Button
-                                variant="ghost"
-                                size="icon"
-                                onClick={() => {
-                                  setEditingKey(attribute.key);
-                                  setAttributeDraft({ value: attribute.value, unit: attribute.unit ?? '' });
-                                }}
-                                aria-label={`Edit ${attribute.label}`}
-                              >
-                                <Pencil className="h-3.5 w-3.5" />
-                              </Button>
+                              <div className="flex items-center justify-end gap-1">
+                                {canReviewClaims &&
+                                  attribute.evidenceStatus === 'unverified' &&
+                                  (attribute.sourceId || attribute.valueSource === 'manual') && (
+                                    <Button
+                                      variant="ghost"
+                                      size="icon"
+                                      onClick={() => verifyAttribute.mutate(attribute.id)}
+                                      disabled={verifyAttribute.isPending}
+                                      aria-label={`Verify ${attribute.label}${condEntries.length > 0 ? ` (${condEntries.map((e) => e.value).join(', ')})` : ''}`}
+                                      title="Verify extracted value against supporting evidence"
+                                    >
+                                      <ShieldCheck className="h-3.5 w-3.5 text-signal" />
+                                    </Button>
+                                  )}
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  onClick={() => {
+                                    setEditingAttrId(attribute.id);
+                                    setAttributeDraft({ value: attribute.value, unit: attribute.unit ?? '' });
+                                  }}
+                                  aria-label={`Edit ${attribute.label}${condEntries.length > 0 ? ` (${condEntries.map((e) => e.value).join(', ')})` : ''}`}
+                                >
+                                  <Pencil className="h-3.5 w-3.5" />
+                                </Button>
+                              </div>
                             </td>
                           </tr>
                         );
@@ -604,16 +987,17 @@ export default function ProductDetailPage() {
         {tab === 'sources' && (
           <div>
             <div className="px-4 py-3 text-2xs text-muted">
-              Each reference records the exact sheet, row, cell or PDF page a value came from. Raw source values are kept verbatim.
+              Every claim keeps the manufacturer&apos;s raw value and CatalogOS&apos; normalised value, the exact sheet, row, cell or PDF page, the surrounding source text,
+              and how it was obtained. Conflicting claims are kept side by side until a reviewer decides.
             </div>
             {product.sources.length === 0 ? (
               <EmptyState icon={<FileText className="h-5 w-5" />} title="No source references" description="This product was created manually or its source was removed." />
             ) : (
               <div className="overflow-x-auto border-t border-line">
-                <table className="w-full min-w-[760px] border-collapse text-left">
+                <table className="w-full min-w-[1160px] border-collapse text-left">
                   <thead>
                     <tr className="border-b border-line bg-paper/60">
-                      {['File', 'Locator', 'Field', 'Raw value', 'Confidence'].map((heading) => (
+                      {['File', 'Locator', 'Field', 'Source value', 'Normalised', 'Method', 'Evidence', 'Actions'].map((heading) => (
                         <th key={heading} className="px-4 py-2 font-mono text-[10px] uppercase tracking-[0.12em] text-muted">
                           {heading}
                         </th>
@@ -622,12 +1006,93 @@ export default function ProductDetailPage() {
                   </thead>
                   <tbody className="divide-y divide-line">
                     {product.sources.map((source) => (
-                      <tr key={source.id}>
-                        <td className="px-4 py-2.5 text-[13px] text-ink">{source.fileName ?? source.fileId.slice(0, 8)}</td>
-                        <td className="px-4 py-2.5 font-mono text-2xs text-ink-soft">{locatorLabel(source.locator as Record<string, unknown>) ?? '—'}</td>
-                        <td className="px-4 py-2.5 font-mono text-2xs text-muted">{source.field ?? '—'}</td>
-                        <td className="max-w-[280px] truncate px-4 py-2.5 font-mono text-2xs text-ink-soft">{source.rawValue ?? '—'}</td>
-                        <td className="px-4 py-2.5 font-mono text-2xs text-muted">{Math.round(source.confidence * 100)}%</td>
+                      <tr key={source.id} className={cn(source.evidenceStatus === 'conflict' && 'bg-danger-soft/20')}>
+                        <td className="max-w-[180px] px-4 py-2.5">
+                          <div className="truncate text-[13px] text-ink" title={source.fileName ?? undefined}>
+                            {source.fileName ?? source.fileId.slice(0, 8)}
+                          </div>
+                          {source.sourceContext && (
+                            <div className="mt-0.5 max-w-[260px] truncate font-mono text-[10px] text-muted" title={source.sourceContext}>
+                              {source.sourceContext}
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-4 py-2.5 font-mono text-2xs text-ink-soft">{locatorLabel(source.locator as Record<string, unknown>) ?? 'Not established'}</td>
+                        <td className="px-4 py-2.5">
+                          <div className="font-mono text-2xs text-muted">{source.field ?? '—'}</div>
+                          <div className="text-[10px] text-muted">{source.fieldLabel ?? ''}</div>
+                          {source.conditionSignature && (
+                            <div className="mt-0.5 flex flex-wrap gap-1">
+                              {formatConditionEntries(null, source.conditionSignature).map((entry) => (
+                                <span
+                                  key={`${entry.label}-${entry.value}`}
+                                  className="inline-flex items-center rounded border border-line bg-paper px-1 py-0.5 font-mono text-[10px] text-ink-soft"
+                                >
+                                  {entry.value}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </td>
+                        <td className="max-w-[240px] px-4 py-2.5 font-mono text-2xs text-ink-soft">
+                          <div className="truncate" title={source.rawValue ?? undefined}>{source.rawValue ?? '—'}</div>
+                        </td>
+                        <td className="px-4 py-2.5 font-mono text-2xs text-ink">
+                          {source.normalizedValue ?? '—'}
+                          {source.unit ? <span className="ml-1 text-muted">{source.unit}</span> : null}
+                        </td>
+                        <td className="px-4 py-2.5">
+                          <div className="font-mono text-2xs text-muted">{source.extractionMethod === 'ai' ? 'AI-assisted' : source.extractionMethod}</div>
+                          {source.provider && <div className="text-[10px] text-muted">{source.provider}</div>}
+                          <div className="mt-1 font-mono text-[10px] text-muted">{Math.round(source.confidence * 100)}%</div>
+                        </td>
+                        <td className="px-4 py-2.5">
+                          <Badge tone={evidenceTone(source.evidenceStatus)} dot>
+                            {evidenceLabel(source.evidenceStatus)}
+                          </Badge>
+                          {source.reviewedAt && <div className="mt-1 text-[10px] text-muted">{formatRelative(source.reviewedAt)}</div>}
+                        </td>
+                        <td className="px-4 py-2.5">
+                          {canReviewClaims && source.evidenceStatus !== 'approved' && (
+                            <div className="flex flex-col gap-1">
+                              <Button
+                                size="sm"
+                                variant="secondary"
+                                onClick={() => reviewClaim.mutate({ sourceId: source.id, status: 'approved', applyToProduct: true })}
+                                disabled={reviewClaim.isPending || (!source.normalizedValue && !source.rawValue?.trim())}
+                              >
+                                Approve &amp; apply
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => reviewClaim.mutate({ sourceId: source.id, status: 'approved' })}
+                                disabled={reviewClaim.isPending}
+                              >
+                                Approve only
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => reviewClaim.mutate({ sourceId: source.id, status: 'rejected' })}
+                                disabled={reviewClaim.isPending}
+                              >
+                                Reject
+                              </Button>
+                            </div>
+                          )}
+                          {canReviewClaims && source.evidenceStatus === 'approved' && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => reviewClaim.mutate({ sourceId: source.id, status: 'unverified' })}
+                              disabled={reviewClaim.isPending}
+                            >
+                              Reopen
+                            </Button>
+                          )}
+                          {!canReviewClaims && <span className="text-[10px] text-muted">View only</span>}
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -690,9 +1155,23 @@ export default function ProductDetailPage() {
               disabled={!newAttribute.key || !newAttribute.value.trim()}
               loading={patch.isPending}
               onClick={() => {
-                patch.mutate({ attributes: [{ key: newAttribute.key, value: newAttribute.value.trim(), unit: newAttribute.unit || null }] });
+                const cond: Record<string, string> = {};
+                if (newAttribute.voltage.trim()) cond.voltage = newAttribute.voltage.trim();
+                if (newAttribute.poles.trim()) cond.poles = newAttribute.poles.trim();
+                if (newAttribute.frequency.trim()) cond.frequency = newAttribute.frequency.trim();
+                if (newAttribute.configuration.trim()) cond.configuration = newAttribute.configuration.trim();
+                patch.mutate({
+                  attributes: [
+                    {
+                      key: newAttribute.key,
+                      value: newAttribute.value.trim(),
+                      unit: newAttribute.unit || null,
+                      ...(Object.keys(cond).length > 0 ? { conditions: cond } : {}),
+                    },
+                  ],
+                });
                 setAddAttributeOpen(false);
-                setNewAttribute({ key: '', value: '', unit: '' });
+                setNewAttribute({ key: '', value: '', unit: '', voltage: '', poles: '', frequency: '', configuration: '' });
               }}
             >
               Add attribute
@@ -707,7 +1186,7 @@ export default function ProductDetailPage() {
               value={newAttribute.key}
               onChange={(event) => {
                 const definition = addable.find((item) => item.key === event.target.value);
-                setNewAttribute({ key: event.target.value, value: '', unit: definition?.unit ?? '' });
+                setNewAttribute({ ...newAttribute, key: event.target.value, value: '', unit: definition?.unit ?? '' });
               }}
             >
               <option value="">Select an attribute…</option>
@@ -734,6 +1213,24 @@ export default function ProductDetailPage() {
                 onChange={(event) => setNewAttribute({ ...newAttribute, unit: event.target.value })}
                 className="font-mono"
                 placeholder="V"
+              />
+            </Field>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Voltage condition" htmlFor="new-attribute-voltage">
+              <Input
+                id="new-attribute-voltage"
+                value={newAttribute.voltage}
+                onChange={(event) => setNewAttribute({ ...newAttribute, voltage: event.target.value })}
+                placeholder="e.g. 240 V"
+              />
+            </Field>
+            <Field label="Poles condition" htmlFor="new-attribute-poles">
+              <Input
+                id="new-attribute-poles"
+                value={newAttribute.poles}
+                onChange={(event) => setNewAttribute({ ...newAttribute, poles: event.target.value })}
+                placeholder="e.g. 3P"
               />
             </Field>
           </div>
@@ -786,6 +1283,125 @@ export default function ProductDetailPage() {
         </div>
       </Modal>
 
+      <Modal
+        open={mergeOpen}
+        onClose={() => setMergeOpen(false)}
+        title="Review possible duplicates"
+        description={`“${product.sku} · ${product.name}” stays the canonical record. Only the records you select are merged, and only after confirmation.`}
+        width="xl"
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setMergeOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              icon={<GitMerge className="h-3.5 w-3.5" />}
+              disabled={mergeSelection.size === 0}
+              loading={mergeDuplicates.isPending}
+              onClick={() => mergeDuplicates.mutate()}
+            >
+              Merge {mergeSelection.size || ''} into this record
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-3">
+          <div className="rounded-sm border border-warn/25 bg-warn-soft/40 px-3 py-2 text-2xs leading-4 text-warn">
+            Source claims, attributes and classification move to this record. A conflicting value is kept with a conflict flag for review. The duplicate
+            product row is deleted only after that move; the merge is recorded in the audit history.
+          </div>
+          {duplicatesLoading ? (
+            <div className="space-y-2">
+              {Array.from({ length: 3 }).map((_, index) => (
+                <Skeleton key={index} className="h-16" />
+              ))}
+            </div>
+          ) : duplicateCandidates.length === 0 ? (
+            <EmptyState
+              icon={<GitMerge className="h-5 w-5" />}
+              title="No duplicates found"
+              description="CatalogOS compares SKU, exact name and the GTIN/EAN identifier. Names alone are never enough to merge automatically."
+            />
+          ) : (
+            <div className="max-h-[420px] space-y-2 overflow-y-auto">
+              {duplicateCandidates.map((candidate) => {
+                const canonicalValues = new Map(
+                  product.attributes.map((attribute) => [
+                    attribute.key,
+                    `${attribute.value}${attribute.unit ? ` ${attribute.unit}` : ''}`.trim(),
+                  ]),
+                );
+                const conflicts = candidate.attributes.filter((attribute) => {
+                  const current = canonicalValues.get(attribute.key);
+                  if (!current) return false;
+                  const next = `${attribute.value}${attribute.unit ? ` ${attribute.unit}` : ''}`.trim();
+                  return current !== next;
+                });
+                const checked = mergeSelection.has(candidate.id);
+                return (
+                  <label
+                    key={candidate.id}
+                    className={cn(
+                      'flex cursor-pointer items-start gap-3 rounded-md border px-3 py-2.5 transition-colors',
+                      checked ? 'border-accent/40 bg-accent-soft/40' : 'border-line bg-surface hover:border-ink/25',
+                    )}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() =>
+                        setMergeSelection((prev) => {
+                          const next = new Set(prev);
+                          if (next.has(candidate.id)) next.delete(candidate.id);
+                          else next.add(candidate.id);
+                          return next;
+                        })
+                      }
+                      className="mt-1 h-3.5 w-3.5"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono text-2xs text-ink">{candidate.sku || '(no SKU)'}</span>
+                        <span className="text-[13px] font-medium text-ink">{candidate.name}</span>
+                        <StatusPill status={candidate.status} />
+                        {candidate.matchingIdentifiers.map((identifier) => (
+                          <Badge key={identifier} tone="info" className="font-mono uppercase">
+                            {identifier}
+                          </Badge>
+                        ))}
+                        {candidate.conflictCount > 0 && <Badge tone="danger">{candidate.conflictCount} conflicts</Badge>}
+                      </div>
+                      <div className="mt-1 flex flex-wrap items-center gap-2 text-2xs text-muted">
+                        <span>{candidate.brand ?? 'No brand'}</span>
+                        <span>·</span>
+                        <span>{candidate.category ?? 'No category'}</span>
+                        <span>·</span>
+                        <span>{candidate.attributeCount} attributes</span>
+                        <span>·</span>
+                        <span>{candidate.sourceCount} claims</span>
+                        <span>·</span>
+                        <span>{candidate.completeness}% complete</span>
+                      </div>
+                      {conflicts.length > 0 && (
+                        <div className="mt-1.5 rounded-sm border border-danger/20 bg-danger-soft/30 px-2 py-1 text-[10px] leading-4 text-danger">
+                          Conflicting values kept for review:{' '}
+                          {conflicts
+                            .slice(0, 6)
+                            .map((attribute) => attribute.label || attribute.key)
+                            .join(', ')}
+                          {conflicts.length > 6 ? ` +${conflicts.length - 6} more` : ''}
+                        </div>
+                      )}
+                    </div>
+                  </label>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </Modal>
+
       <ConfirmDialog
         open={confirmApprove}
         onClose={() => setConfirmApprove(false)}
@@ -794,7 +1410,11 @@ export default function ProductDetailPage() {
           setConfirmApprove(false);
         }}
         title="Approve this product record?"
-        description="Approval confirms the data is accurate and ready for distributor export. Critical validation issues should be resolved first."
+        description={
+          approvalBlockers.length > 0
+            ? `Cannot approve for export yet. Resolve: ${approvalBlockers.join('; ')}.`
+            : 'Approval confirms the data is accurate and ready for distributor export.'
+        }
         confirmLabel="Approve product"
         tone="dark"
         loading={patch.isPending}

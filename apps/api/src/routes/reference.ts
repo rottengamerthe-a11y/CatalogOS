@@ -3,7 +3,7 @@ import { validationRuleSchema } from '@catalogos/shared';
 import { getDb } from '../db/index.js';
 import { requireAuth } from '../lib/context.js';
 import { requirePermission } from '../lib/permissions.js';
-import { forbidden, notFound } from '../lib/errors.js';
+import { badRequest, forbidden, notFound } from '../lib/errors.js';
 import { ATTRIBUTE_DEFINITIONS, DEFAULT_REQUIRED_ATTRIBUTES } from '@catalogos/shared';
 import { ETIM_DATASET_META } from '../services/etim/classify.js';
 
@@ -63,7 +63,10 @@ export async function registerReferenceRoutes(app: FastifyInstance): Promise<voi
   app.patch('/api/validation-rules/:id', async (request) => {
     const auth = requirePermission(request.auth, 'organization:manage');
     const { id } = request.params as { id: string };
-    const body = request.body as { active?: boolean };
+    const body = (request.body ?? {}) as { active?: unknown };
+    if (body.active !== undefined && typeof body.active !== 'boolean') {
+      throw badRequest('active must be a boolean');
+    }
     const db = await getDb();
     const rule = await db.one('select id, organization_id from validation_rules where id = $1', [id]);
     if (!rule) throw notFound('Validation rule not found');
