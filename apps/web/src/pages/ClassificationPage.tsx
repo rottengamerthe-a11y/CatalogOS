@@ -11,7 +11,6 @@ import {
   Badge,
   Button,
   Callout,
-  Card,
   EmptyState,
   Input,
   Modal,
@@ -127,36 +126,22 @@ export default function ClassificationPage() {
   return (
     <div>
       <PageHeader
-        eyebrow={
-          <span className="flex items-center gap-1.5">
-            <Link to={base} className="hover:text-accent">
-              {project?.name ?? 'Catalog project'}
-            </Link>
-            <ChevronRight className="h-3 w-3" /> Classification
-          </span>
-        }
         title="ETIM classification"
-        description="Assign and approve ETIM class mappings from extracted product data."
         actions={
           <>
-            <Button variant="secondary" onClick={() => batch.mutate()} loading={batch.isPending} icon={<RefreshCw className="h-4 w-4" />}>
+            <Button variant="secondary" onClick={() => batch.mutate()} loading={batch.isPending} icon={<RefreshCw className="h-3.5 w-3.5" />}>
               Run classification
             </Button>
             <Link to={`${base}/products`}>
-              <Button variant="dark">Open products</Button>
+              <Button variant="primary">Open products</Button>
             </Link>
           </>
         }
-        meta={
-          <span className="flex items-center gap-2">
-            <Badge tone="neutral">ETIM {summary?.meta.version ?? 'sample'}</Badge>
-            <span className="font-mono text-2xs text-muted tabular-nums">{coverage}% approved coverage</span>
-          </span>
-        }
+        meta={<Badge tone="neutral">ETIM {summary?.meta.version ?? 'sample'}</Badge>}
       />
 
       {summary && !summary.meta.licensed && (
-        <Callout tone="warning" title="Development ETIM sample" className="mb-3">
+        <Callout tone="warning" title="Development ETIM sample" className="mb-4">
           This dataset contains a small demo subset and is not a licensed ETIM release. Production workspaces must load a licensed ETIM classification
           dataset before publishing classified data.
         </Callout>
@@ -164,14 +149,14 @@ export default function ClassificationPage() {
 
       <StatBar
         items={[
-          { label: 'Products', value: summaryLoading ? '—' : total, sublabel: 'in project' },
-          { label: 'Approved', value: summaryLoading ? '—' : approved, sublabel: 'ready for export', tone: 'success' },
-          { label: 'Suggested', value: summaryLoading ? '—' : suggested, sublabel: 'pending review', tone: 'accent' },
-          { label: 'Unclassified', value: summaryLoading ? '—' : missing, sublabel: 'no mapping', tone: missing > 0 ? 'warning' : 'default' },
+          { label: 'Products', value: summaryLoading ? '—' : total },
+          { label: 'Approved', value: summaryLoading ? '—' : approved, dotTone: 'success' },
+          { label: 'Suggested', value: summaryLoading ? '—' : suggested, dotTone: suggested > 0 ? 'accent' : undefined },
+          { label: 'Unclassified', value: summaryLoading ? '—' : missing, dotTone: missing > 0 ? 'warning' : undefined },
         ]}
       />
 
-      <div className="mt-3 flex flex-wrap items-center justify-between gap-4 rounded-md border border-line bg-surface px-4 py-2.5">
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-4 border-b border-line pb-3">
         <div className="flex min-w-[200px] flex-1 items-center gap-3">
           <span className="text-xs font-medium text-muted">Approved coverage</span>
           <div className="w-36">
@@ -191,8 +176,8 @@ export default function ClassificationPage() {
         )}
       </div>
 
-      <Card className="mt-3">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line p-3">
+      <div className="mt-2 bg-surface">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line py-2">
           <div className="flex flex-wrap gap-1">
             {(
               [
@@ -206,8 +191,8 @@ export default function ClassificationPage() {
                 key={tab.value}
                 onClick={() => setFilter(tab.value)}
                 className={cn(
-                  'rounded-sm border px-2.5 py-1.5 text-2xs font-medium transition-colors',
-                  filter === tab.value ? 'border-ink bg-ink text-paper' : 'border-line text-muted hover:border-ink/30 hover:text-ink',
+                  'border-b-2 px-3 py-1.5 text-[13px] font-medium transition-colors',
+                  filter === tab.value ? 'border-accent text-ink' : 'border-transparent text-muted hover:text-ink',
                 )}
               >
                 {tab.label}
@@ -320,9 +305,9 @@ export default function ClassificationPage() {
             }}
           />
         )}
-      </Card>
+      </div>
 
-      <div className="mt-3 flex items-start gap-2 rounded-md border border-dashed border-line-strong bg-surface/60 px-4 py-3 text-2xs leading-5 text-muted">
+      <div className="mt-4 flex items-start gap-2 border-t border-line pt-3 text-xs text-muted">
         <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-info" />
         <span>
           Classes and features follow the ETIM classification model. The bundled sample is clearly marked as unlicensed development data; swapping in a licensed

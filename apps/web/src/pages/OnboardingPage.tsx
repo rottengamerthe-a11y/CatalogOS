@@ -71,10 +71,9 @@ export default function OnboardingPage() {
   });
 
   return (
-    <div>
+    <div className="max-w-[1120px]">
       <PageHeader
         title="Managed onboarding"
-        description="Request specialist assistance for source cleanup, extraction tuning, validation, and export setup."
         actions={
           <a href="mailto:onboarding@catalogos.io">
             <Button variant="secondary" icon={<LifeBuoy className="h-4 w-4" />}>

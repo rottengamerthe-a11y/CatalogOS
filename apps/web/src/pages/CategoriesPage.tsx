@@ -334,10 +334,9 @@ export default function CategoriesPage() {
   const templateAttributeCount = templateRows.filter((row) => row.key.trim() && row.label.trim()).length;
 
   return (
-    <div>
+    <div className="max-w-[1120px]">
       <PageHeader
         title="Category taxonomy"
-        description="Manage category hierarchy and inherited attribute schemas."
         actions={
           canManage ? (
             <Button variant="dark" icon={<FolderPlus className="h-4 w-4" />} onClick={() => openCreate()}>

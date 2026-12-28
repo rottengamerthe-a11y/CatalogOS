@@ -549,47 +549,53 @@ export interface StatBarItem {
   sublabel?: ReactNode;
   to?: string;
   onClick?: () => void;
+  dotTone?: 'accent' | 'success' | 'warning' | 'danger';
   tone?: 'default' | 'accent' | 'success' | 'warning' | 'danger';
   active?: boolean;
 }
 
 export function StatBar({ items, className }: { items: StatBarItem[]; className?: string }) {
-  const toneClass = (tone: StatBarItem['tone']) => {
+  const dotClass = (tone: StatBarItem['dotTone']) => {
     switch (tone) {
       case 'accent':
-        return 'text-accent';
+        return 'bg-accent';
       case 'success':
-        return 'text-signal';
+        return 'bg-signal';
       case 'warning':
-        return 'text-warn';
+        return 'bg-warn';
       case 'danger':
-        return 'text-danger';
+        return 'bg-danger';
       default:
-        return 'text-ink';
+        return null;
     }
   };
 
   return (
     <div
       className={cn(
-        'grid divide-y divide-line overflow-hidden rounded-md border border-line bg-surface sm:grid-cols-2 sm:divide-x sm:divide-y-0 xl:grid-cols-4',
+        'grid divide-y divide-line border-b border-line sm:grid-cols-2 sm:divide-x sm:divide-y-0 xl:grid-cols-4',
         className,
       )}
     >
-      {items.map((item) => {
+      {items.map((item, idx) => {
+        const dot = dotClass(item.dotTone);
         const inner = (
           <>
-            <div className="text-xs font-medium text-muted">{item.label}</div>
-            <div className={cn('mt-1.5 text-2xl font-semibold leading-none tracking-[-0.02em] tabular-nums', toneClass(item.tone))}>
+            <div className="flex items-center gap-1.5 text-xs font-medium text-muted">
+              {dot && <span className={cn('h-1.5 w-1.5 shrink-0 rounded-full', dot)} />}
+              <span>{item.label}</span>
+            </div>
+            <div className="mt-1.5 text-2xl font-semibold leading-none tracking-[-0.02em] text-ink tabular-nums">
               {item.value}
             </div>
             {item.sublabel && <div className="mt-1.5 text-xs text-muted tabular-nums">{item.sublabel}</div>}
           </>
         );
         const cellClass = cn(
-          'block px-4 py-3.5 text-left transition-colors',
-          (item.to || item.onClick) && 'hover:bg-paper/60',
-          item.active && 'bg-paper/80',
+          'block py-3.5 text-left transition-colors',
+          idx === 0 ? 'sm:pr-5' : 'sm:px-5',
+          (item.to || item.onClick) && 'hover:bg-subtle/70',
+          item.active && 'bg-subtle',
         );
         if (item.to) {
           return (

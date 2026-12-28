@@ -33,10 +33,9 @@ export default function ProjectsPage() {
   });
 
   return (
-    <div>
+    <div className="max-w-[1120px]">
       <PageHeader
         title="Catalog projects"
-        description="Group source documents, extracted products, and exports by catalog initiative."
         actions={
           <Button variant="dark" icon={<Plus className="h-4 w-4" />} onClick={() => setOpen(true)}>
             New project

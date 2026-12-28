@@ -228,18 +228,9 @@ export default function ExportsPage() {
   );
 
   return (
-    <div>
+    <div className="max-w-[1120px]">
       <PageHeader
-        eyebrow={
-          <span className="flex items-center gap-1.5">
-            <Link to={`/projects/${projectId}`} className="hover:text-accent">
-              {project?.name ?? 'Catalog project'}
-            </Link>
-            <ChevronRight className="h-3 w-3" /> Exports
-          </span>
-        }
         title="Publishing and exports"
-        description="Export approved products, attributes, and ETIM classifications."
         actions={
           <>
             <Button variant="secondary" icon={<Settings2 className="h-4 w-4" />} onClick={() => setTemplateOpen(true)}>

@@ -294,11 +294,8 @@ export default function SettingsPage() {
   const usagePercent = usage ? Math.round((usage.subscription.productsUsed / Math.max(1, usage.subscription.productLimit)) * 100) : 0;
 
   return (
-    <div>
-      <PageHeader
-        title="Settings & team"
-        description="Organization profile, member roles, validation rules, and audit log."
-      />
+    <div className="max-w-[1120px]">
+      <PageHeader title="Settings & team" />
 
       <div className="mb-3">
         <Tabs tabs={tabs} value={tab} onChange={setTab} />

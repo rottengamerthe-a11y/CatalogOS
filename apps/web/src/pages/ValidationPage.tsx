@@ -4,7 +4,6 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowRight,
   CheckCircle2,
-  ChevronRight,
   CircleSlash,
   Search,
   X,
@@ -17,8 +16,6 @@ import type { DataQualitySummary, IssuesResponse, QueueIssue, ValidationSummaryR
 import {
   Badge,
   Button,
-  Card,
-  CardHeader,
   EmptyState,
   Input,
   Modal,
@@ -155,19 +152,10 @@ export default function ValidationPage() {
   return (
     <div>
       <PageHeader
-        eyebrow={
-          <span className="flex items-center gap-1.5">
-            <Link to={base} className="hover:text-accent">
-              {project?.name ?? 'Catalog project'}
-            </Link>
-            <ChevronRight className="h-3 w-3" /> Validation
-          </span>
-        }
         title="Validation queue"
-        description="Resolve data conflicts, duplicates, and missing required attributes."
         actions={
           <Link to={`${base}/products`}>
-            <Button variant="dark" icon={<ArrowRight className="h-4 w-4" />}>
+            <Button variant="primary" icon={<ArrowRight className="h-3.5 w-3.5" />}>
               Open products
             </Button>
           </Link>
@@ -175,47 +163,34 @@ export default function ValidationPage() {
       />
 
       <StatBar
-        className="mb-3"
         items={[
-          { label: 'Critical', value: counts.critical, sublabel: 'Block export', tone: counts.critical > 0 ? 'danger' : 'default' },
-          { label: 'Warnings', value: counts.warning, sublabel: 'Review before export', tone: counts.warning > 0 ? 'warning' : 'default' },
-          { label: 'Informational', value: counts.info, sublabel: 'Formatting notices' },
-          { label: 'Active rules', value: rules.length, sublabel: `${counts.total} open findings` },
+          { label: 'Critical', value: counts.critical, dotTone: counts.critical > 0 ? 'danger' : undefined },
+          { label: 'Warnings', value: counts.warning, dotTone: counts.warning > 0 ? 'warning' : undefined },
+          { label: 'Open findings', value: counts.total },
+          { label: 'Active rules', value: rules.length },
         ]}
       />
 
       {quality && quality.totalProducts > 0 && (
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-md border border-line bg-surface px-3 py-2">
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-b border-line pb-3">
           <div className="flex flex-wrap items-center gap-1.5">
             {visibleQualityStats.map((stat) => (
               <span
                 key={stat.label}
-                className={cn(
-                  'inline-flex items-center gap-1.5 rounded-sm border px-2 py-0.5 text-xs',
-                  stat.alert && stat.numeric > 0
-                    ? 'border-danger/20 bg-danger-soft text-danger'
-                    : 'border-line bg-paper/60 text-ink-soft',
-                )}
+                className="inline-flex items-center gap-1.5 rounded border border-line bg-subtle px-2 py-0.5 text-xs text-ink-soft"
               >
                 <span className="text-muted">{stat.label}</span>
-                <span className="font-mono font-medium tabular-nums">{stat.value}</span>
+                <span className="font-medium text-ink tabular-nums">{stat.value}</span>
               </span>
             ))}
             {quality.issuesByRule.map((rule) => (
               <button
                 key={rule.ruleCode}
                 onClick={() => updateParam('ruleCode', rule.ruleCode)}
-                className={cn(
-                  'inline-flex items-center gap-1.5 rounded-sm border px-2 py-0.5 font-mono text-[11px] hover:border-ink/30',
-                  rule.severity === 'critical'
-                    ? 'border-danger/20 bg-danger-soft text-danger'
-                    : rule.severity === 'warning'
-                      ? 'border-warn/25 bg-warn-soft text-warn'
-                      : 'border-line bg-paper/60 text-ink-soft',
-                )}
+                className="inline-flex items-center gap-1.5 rounded border border-line bg-surface px-2 py-0.5 font-mono text-[11px] text-ink-soft hover:border-line-strong"
               >
                 {rule.ruleCode}
-                <span className="opacity-70 tabular-nums">{rule.count}</span>
+                <span className="text-muted tabular-nums">{rule.count}</span>
               </button>
             ))}
           </div>
@@ -229,9 +204,30 @@ export default function ValidationPage() {
         </div>
       )}
 
-      <Card>
-        <div className="flex flex-wrap items-center gap-2 border-b border-line p-3">
-          <div className="relative min-w-[200px] flex-1">
+      <div className="mt-4 flex h-10 items-center gap-1 border-b border-line">
+        {[
+          { value: '', label: 'All', count: counts.total },
+          { value: 'critical', label: 'Critical', count: counts.critical },
+          { value: 'warning', label: 'Warnings', count: counts.warning },
+        ].map((tab) => (
+          <button
+            key={tab.value || 'all'}
+            type="button"
+            onClick={() => updateParam('severity', tab.value)}
+            className={cn(
+              'flex h-full items-center gap-1.5 border-b-2 px-3 text-[13px] font-medium transition-colors',
+              severity === tab.value ? 'border-accent text-ink' : 'border-transparent text-muted hover:text-ink',
+            )}
+          >
+            {tab.label}
+            {tab.count > 0 && <span className="text-xs text-muted tabular-nums">{tab.count}</span>}
+          </button>
+        ))}
+      </div>
+
+      <div className="bg-surface">
+        <div className="flex flex-wrap items-center gap-2 border-b border-line py-2.5">
+          <div className="relative min-w-[200px] flex-1 max-w-[320px]">
             <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted" />
             <Input
               value={searchDraft}
@@ -353,31 +349,7 @@ export default function ValidationPage() {
             onPage={(next) => updateParam('page', String(next))}
           />
         )}
-      </Card>
-
-      <Card className="mt-3">
-        <CardHeader
-          monoLabel="Rules"
-          title="What is checked"
-          description="Rules are global unless your workspace overrides them. Every finding keeps a link to the product and its source reference."
-        />
-        <div className="flex flex-wrap gap-1.5 p-4">
-          {rules.length === 0 ? (
-            <span className="text-2xs text-muted">No findings right now.</span>
-          ) : (
-            rules.map((rule) => (
-              <button
-                key={rule.rule_code}
-                onClick={() => updateParam('ruleCode', rule.rule_code)}
-                className="inline-flex items-center gap-1.5 rounded-sm border border-line bg-paper/60 px-2 py-1 font-mono text-[10px] text-ink-soft hover:border-ink/30"
-              >
-                {rule.rule_code}
-                <span className="text-muted">{rule.n}</span>
-              </button>
-            ))
-          )}
-        </div>
-      </Card>
+      </div>
 
       <Modal
         open={Boolean(active)}
