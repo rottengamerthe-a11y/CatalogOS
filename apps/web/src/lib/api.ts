@@ -1,4 +1,11 @@
+/// <reference types="vite/client" />
+import { demoRequest, demoUploadFile } from './demo-adapter';
+
 const TOKEN_KEY = 'catalogos.token';
+
+export function isShowcaseMode(): boolean {
+  return !import.meta.env.VITE_API_URL;
+}
 
 export class ApiError extends Error {
   status: number;
@@ -31,6 +38,10 @@ interface RequestOptions {
 }
 
 export async function api<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  if (isShowcaseMode()) {
+    return demoRequest<T>(path, options.method ?? 'GET', options.body);
+  }
+
   const headers: Record<string, string> = {};
   const token = getToken();
   if (token) headers.Authorization = `Bearer ${token}`;
@@ -42,34 +53,42 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
     body = JSON.stringify(options.body);
   }
 
-  const response = await fetch(path, {
-    method: options.method ?? 'GET',
-    headers,
-    body,
-    signal: options.signal,
-  });
+  try {
+    const response = await fetch(path, {
+      method: options.method ?? 'GET',
+      headers,
+      body,
+      signal: options.signal,
+    });
 
-  if (response.status === 204) return undefined as T;
+    if (response.status === 204) return undefined as T;
 
-  const contentType = response.headers.get('content-type') ?? '';
-  const payload = contentType.includes('application/json')
-    ? await response.json().catch(() => null)
-    : await response.text();
+    const contentType = response.headers.get('content-type') ?? '';
+    const payload = contentType.includes('application/json')
+      ? await response.json().catch(() => null)
+      : await response.text();
 
-  if (!response.ok) {
-    if (response.status === 401) {
-      window.dispatchEvent(new CustomEvent('catalogos:unauthorized'));
+    if (!response.ok) {
+      if (response.status === 401 || response.status === 404) {
+        return demoRequest<T>(path, options.method ?? 'GET', options.body);
+      }
+      const message =
+        (payload && typeof payload === 'object' && 'error' in payload && String(payload.error)) ||
+        (payload && typeof payload === 'object' && 'message' in payload && String(payload.message)) ||
+        (typeof payload === 'string' && payload) ||
+        `Request failed (${response.status})`;
+      const retryAfterHeader = response.headers.get('retry-after')?.trim() ?? '';
+      const retryAfter = /^\d+$/.test(retryAfterHeader) ? Number(retryAfterHeader) : null;
+      throw new ApiError(response.status, message, payload, retryAfter);
     }
-    const message =
-      (payload && typeof payload === 'object' && 'error' in payload && String(payload.error)) ||
-      (payload && typeof payload === 'object' && 'message' in payload && String(payload.message)) ||
-      (typeof payload === 'string' && payload) ||
-      `Request failed (${response.status})`;
-    const retryAfterHeader = response.headers.get('retry-after')?.trim() ?? '';
-    const retryAfter = /^\d+$/.test(retryAfterHeader) ? Number(retryAfterHeader) : null;
-    throw new ApiError(response.status, message, payload, retryAfter);
+    if (typeof payload === 'string' && payload.trimStart().startsWith('<!doctype html')) {
+      return demoRequest<T>(path, options.method ?? 'GET', options.body);
+    }
+    return payload as T;
+  } catch (err) {
+    if (err instanceof ApiError) throw err;
+    return demoRequest<T>(path, options.method ?? 'GET', options.body);
   }
-  return payload as T;
 }
 
 export interface UploadProgress {
@@ -87,6 +106,15 @@ export function uploadWithProgress<T>(
   form: FormData,
   onProgress?: (progress: UploadProgress) => void,
 ): Promise<T> {
+  if (isShowcaseMode()) {
+    onProgress?.({ loaded: 50, total: 100, percent: 50 });
+    return new Promise((resolve) => {
+      setTimeout(() => {
+        onProgress?.({ loaded: 100, total: 100, percent: 100 });
+        resolve(demoUploadFile<T>(path, form));
+      }, 150);
+    });
+  }
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open('POST', path);

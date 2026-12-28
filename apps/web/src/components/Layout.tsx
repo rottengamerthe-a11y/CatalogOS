@@ -228,10 +228,9 @@ export function Layout() {
           <button
             onClick={() => {
               logout();
-              navigate('/login');
             }}
             className="rounded-sm p-1.5 text-paper/40 hover:bg-paper/10 hover:text-paper"
-            title="Sign out"
+            title="Demo mode — sign out disabled"
             aria-label="Sign out"
           >
             <LogOut className="h-3.5 w-3.5" />
@@ -266,6 +265,9 @@ export function Layout() {
               </div>
             </div>
             <div className="flex items-center gap-2">
+              <Badge tone="accent" className="hidden font-mono text-[10px] sm:inline-flex">
+                Interactive Demo
+              </Badge>
               <Badge tone="neutral" className="hidden font-mono uppercase sm:inline-flex">
                 {session?.role}
               </Badge>
