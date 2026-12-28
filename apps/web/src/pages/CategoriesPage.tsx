@@ -336,9 +336,8 @@ export default function CategoriesPage() {
   return (
     <div>
       <PageHeader
-        eyebrow="Workspace"
         title="Category taxonomy"
-        description="Maintain a hierarchical, organisation-scoped taxonomy with reusable attribute templates. Categories carry a scheme and optional external code so a licensed ETIM dataset can be attached later without inventing codes."
+        description="Manage category hierarchy and inherited attribute schemas."
         actions={
           canManage ? (
             <Button variant="dark" icon={<FolderPlus className="h-4 w-4" />} onClick={() => openCreate()}>

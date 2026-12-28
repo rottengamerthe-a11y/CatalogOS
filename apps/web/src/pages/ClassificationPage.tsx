@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CheckCircle2, ChevronRight, Info, Search, Sparkles, Tags, TriangleAlert } from 'lucide-react';
+import { CheckCircle2, ChevronRight, Info, RefreshCw, Search, Tags, TriangleAlert } from 'lucide-react';
 import type { CatalogueProject, ClassificationMapping } from '@catalogos/shared';
 import { api } from '@/lib/api';
 import { cn, titleCase } from '@/lib/format';
@@ -20,6 +20,7 @@ import {
   Pagination,
   Progress,
   Skeleton,
+  StatBar,
 } from '@/components/ui';
 
 const PAGE_SIZE = 25;
@@ -130,17 +131,17 @@ export default function ClassificationPage() {
         eyebrow={
           <span className="flex items-center gap-1.5">
             <Link to={base} className="hover:text-accent">
-              {project?.name ?? 'Catalogue project'}
+              {project?.name ?? 'Catalog project'}
             </Link>
             <ChevronRight className="h-3 w-3" /> Classification
           </span>
         }
         title="ETIM classification"
-        description="Class suggestions come from product names, categories and extracted attributes. Missing features are reported as gaps and never filled with guessed values."
+        description="Assign and approve ETIM class mappings from extracted product data."
         actions={
           <>
-            <Button variant="secondary" onClick={() => batch.mutate()} loading={batch.isPending} icon={<Sparkles className="h-4 w-4" />}>
-              Suggest for all
+            <Button variant="secondary" onClick={() => batch.mutate()} loading={batch.isPending} icon={<RefreshCw className="h-4 w-4" />}>
+              Run classification
             </Button>
             <Link to={`${base}/products`}>
               <Button variant="dark">Open products</Button>
@@ -150,7 +151,7 @@ export default function ClassificationPage() {
         meta={
           <span className="flex items-center gap-2">
             <Badge tone="neutral">ETIM {summary?.meta.version ?? 'sample'}</Badge>
-            <span className="font-mono text-2xs text-muted">{coverage}% approved coverage</span>
+            <span className="font-mono text-2xs text-muted tabular-nums">{coverage}% approved coverage</span>
           </span>
         }
       />
@@ -162,28 +163,18 @@ export default function ClassificationPage() {
         </Callout>
       )}
 
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        {[
-          { label: 'Products', value: total, detail: 'in this project', tone: 'text-ink' },
-          { label: 'Approved', value: approved, detail: 'ready for export', tone: 'text-signal' },
-          { label: 'Suggested', value: suggested, detail: 'waiting for review', tone: 'text-accent' },
-          { label: 'Unclassified', value: missing, detail: 'no mapping yet', tone: missing > 0 ? 'text-warn' : 'text-ink' },
-        ].map((tile) => (
-          <Card key={tile.label} className="p-4">
-            <div className="label-mono">{tile.label}</div>
-            <div className={cn('mt-2 font-mono text-2xl leading-none', tile.tone)}>{summaryLoading ? '—' : tile.value}</div>
-            <div className="mt-1.5 text-2xs text-muted">{tile.detail}</div>
-          </Card>
-        ))}
-      </div>
+      <StatBar
+        items={[
+          { label: 'Products', value: summaryLoading ? '—' : total, sublabel: 'in project' },
+          { label: 'Approved', value: summaryLoading ? '—' : approved, sublabel: 'ready for export', tone: 'success' },
+          { label: 'Suggested', value: summaryLoading ? '—' : suggested, sublabel: 'pending review', tone: 'accent' },
+          { label: 'Unclassified', value: summaryLoading ? '—' : missing, sublabel: 'no mapping', tone: missing > 0 ? 'warning' : 'default' },
+        ]}
+      />
 
       <div className="mt-3 grid gap-3 lg:grid-cols-[1.6fr_1fr]">
         <Card>
-          <CardHeader
-            monoLabel="Coverage"
-            title="Classification readiness"
-            description="Approved mappings count towards export readiness. Suggested mappings require a human decision."
-          />
+          <CardHeader title="Classification readiness" />
           <div className="px-4 py-5">
             <div className="flex items-end justify-between gap-4">
               <div>

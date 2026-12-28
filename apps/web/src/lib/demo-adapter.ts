@@ -135,8 +135,8 @@ function createInitialState(): DemoState {
     makeProduct(10, PROJ_SWITCHGEAR_ID, '140G-J2H4-D25*', 'Bulletin 140G J-Frame MCCB 250A 4P 50kA', 'Rockwell Automation', 'Bulletin 140G', CAT_MCCB_ID, 'Moulded Case Circuit Breakers', 'Power Distribution / Moulded Case Circuit Breakers', 'needs_review', 'EC000228', 85, 1, 0, makeEvidence(3, 1, 1, 0), 'High-interrupting J-frame breaker with footnote terminal kit requirement.'),
     makeProduct(11, PROJ_BUSBAR_ID, '4 210 04', 'Direct Rotary Handle Kit for DPX³ 160/250', 'Legrand', 'DPX³ Accessories', CAT_ACCESSORIES_ID, 'Switchgear Accessories', 'Power Distribution / Switchgear Accessories', 'approved', 'EC000229', 100, 0, 0, makeEvidence(4, 0, 0, 0), 'IP55 door-interlocked direct rotary handle.'),
     makeProduct(12, PROJ_BUSBAR_ID, '4 210 45', '230V AC Shunt Release Coil for DPX³ 250', 'Legrand', 'DPX³ Accessories', CAT_ACCESSORIES_ID, 'Switchgear Accessories', 'Power Distribution / Switchgear Accessories', 'approved', 'EC001023', 100, 0, 0, makeEvidence(4, 0, 0, 0), 'Remote trip shunt coil rated 200-277V AC/DC.'),
-    makeProduct(13, PROJ_BUSBAR_ID, 'EMD-3P-MID', 'DIN-Rail 3-Phase Multifunction Power Meter MID', 'Yorven Systems', 'EnerMetrix DIN', CAT_METERING_ID, 'Metering & Monitoring', 'Power Distribution / Metering & Monitoring', 'approved', 'EC001506', 100, 0, 0, makeEvidence(5, 0, 0, 0), 'Class 0.5S Modbus RTU / RS485 energy sub-meter.'),
-    makeProduct(14, PROJ_BUSBAR_ID, 'SPD-T12-40K', 'Type 1+2 Surge Protection Device 40kA 4P', 'Yorven Systems', 'GuardSurge Pro', CAT_METERING_ID, 'Metering & Monitoring', 'Power Distribution / Metering & Monitoring', 'needs_review', 'EC000941', 80, 1, 0, makeEvidence(2, 2, 1, 0), 'Pluggable MOV+GDT arrester with remote signalling contact.'),
+    makeProduct(13, PROJ_BUSBAR_ID, 'EMD-3P-MID', 'DIN-Rail 3-Phase Multifunction Power Meter MID', 'Nordic Switchgear', 'EnerMetrix DIN', CAT_METERING_ID, 'Metering & Monitoring', 'Power Distribution / Metering & Monitoring', 'approved', 'EC001506', 100, 0, 0, makeEvidence(5, 0, 0, 0), 'Class 0.5S Modbus RTU / RS485 energy sub-meter.'),
+    makeProduct(14, PROJ_BUSBAR_ID, 'SPD-T12-40K', 'Type 1+2 Surge Protection Device 40kA 4P', 'Nordic Switchgear', 'GuardSurge Pro', CAT_METERING_ID, 'Metering & Monitoring', 'Power Distribution / Metering & Monitoring', 'needs_review', 'EC000941', 80, 1, 0, makeEvidence(2, 2, 1, 0), 'Pluggable MOV+GDT arrester with remote signalling contact.'),
   ];
 
   const attributesByProduct: Record<string, ProductAttribute[]> = {};
@@ -491,7 +491,7 @@ function createInitialState(): DemoState {
     createdBy: USER_ID,
     createdAt: '2026-12-22T15:30:00.000Z',
     finishedAt: '2026-12-22T15:30:02.000Z',
-    fileName: 'yorven-dpx3-approved-export.xlsx',
+    fileName: 'nordic-dpx3-approved-export.xlsx',
     errorReportFileName: null,
   };
 
@@ -500,14 +500,14 @@ function createInitialState(): DemoState {
   return {
     organization: {
       id: ORG_ID,
-      name: 'Yorven Demo Catalog',
-      slug: 'yorven-demo-catalog',
+      name: 'Nordic Switchgear',
+      slug: 'nordic-switchgear',
       industry: 'Industrial Electrical & Switchgear',
       productCategory: 'Circuit Protection & Distribution',
       country: 'Global',
       unitSystem: 'metric',
       logoUrl: null,
-      plan: 'Enterprise Showcase',
+      plan: 'Enterprise',
       productLimit: 5000,
       createdAt: '2026-01-15T09:00:00.000Z',
     },
@@ -567,7 +567,7 @@ function createInitialState(): DemoState {
     exportTemplates: [exportTemplate1],
     exports: [export1],
     members: [
-      { id: 'mem-1', userId: USER_ID, email: 'alex.mercer@yorven.in', fullName: 'Alex Mercer', role: 'admin', createdAt: '2026-01-15T09:00:00.000Z' },
+      { id: 'mem-1', userId: USER_ID, email: 'h.lind@nordic-switchgear.com', fullName: 'Henrik Lind', role: 'admin', createdAt: '2026-01-15T09:00:00.000Z' },
       { id: 'mem-2', userId: '00000000-0000-4000-8000-000000000002', email: 'priya.nair@yorven.in', fullName: 'Priya Nair', role: 'reviewer', createdAt: '2026-02-01T10:30:00.000Z' },
     ],
     invitations: [],
@@ -581,7 +581,7 @@ function createInitialState(): DemoState {
         id: 'aud-1',
         organizationId: ORG_ID,
         actorId: USER_ID,
-        actorEmail: 'alex.mercer@yorven.in',
+        actorEmail: 'h.lind@nordic-switchgear.com',
         action: 'product.approved',
         entityType: 'product',
         entityId: p0.id,
@@ -592,7 +592,7 @@ function createInitialState(): DemoState {
         id: 'aud-2',
         organizationId: ORG_ID,
         actorId: USER_ID,
-        actorEmail: 'alex.mercer@yorven.in',
+        actorEmail: 'h.lind@nordic-switchgear.com',
         action: 'export.succeeded',
         entityType: 'export_job',
         entityId: export1.id,
@@ -604,14 +604,14 @@ function createInitialState(): DemoState {
       {
         id: 'onb-1',
         organizationId: ORG_ID,
-        organizationName: 'Yorven Demo Catalog',
+        organizationName: 'Nordic Switchgear',
         projectId: PROJ_SWITCHGEAR_ID,
         projectName: 'DPX³ 250 Thermal-Magnetic Switchgear',
         title: 'Verify IEC 60947-2 ETIM 9.0 mapping for EasyPact EZC',
         description: 'Confirm Icu voltage conditions and approve conflicting summary claims.',
         status: 'in_progress',
         assigneeId: USER_ID,
-        assigneeEmail: 'alex.mercer@yorven.in',
+        assigneeEmail: 'h.lind@nordic-switchgear.com',
         notes: 'Demo onboarding task — click Approve to test workflow.',
         customerApproved: false,
         createdAt: '2026-12-21T09:00:00.000Z',
@@ -678,7 +678,7 @@ function computeDashboard(projectId?: string | null): DashboardResponse {
     classificationSuggested: scoped.filter((p) => p.classificationStatus === 'suggested').length,
     approvedProducts: approved,
     completeness: avgCompleteness,
-    averageConfidence: 0.95,
+    averageConfidence: 95,
     validationPassRate: scoped.length ? Math.round((approved / scoped.length) * 100) : 100,
     recentUploads: state.files.slice(0, 5).map((f) => ({
       id: f.id,
@@ -835,7 +835,7 @@ export async function demoRequest<T>(path: string, method = 'GET', body?: unknow
         projectId,
         String(b.sku ?? `DEMO-${100 + idx}`),
         String(b.name ?? 'New Switchgear Product'),
-        String(b.brand ?? 'Yorven Systems'),
+        String(b.brand ?? 'Nordic Switchgear'),
         String(b.productFamily ?? 'Demo Series'),
         CAT_MCCB_ID,
         String(b.category ?? 'Moulded Case Circuit Breakers'),
@@ -1212,7 +1212,7 @@ export async function demoRequest<T>(path: string, method = 'GET', body?: unknow
       createdBy: USER_ID,
       createdAt: now,
       finishedAt: now,
-      fileName: `yorven-demo-export.${format}`,
+      fileName: `nordic-demo-export.${format}`,
       errorReportFileName: null,
     };
     state.exports.unshift(created);
@@ -1224,7 +1224,7 @@ export async function demoRequest<T>(path: string, method = 'GET', body?: unknow
     const jsonBlob = new Blob([JSON.stringify(state.products.filter((x) => x.status === 'approved'), null, 2)], {
       type: 'application/json',
     });
-    return { url: URL.createObjectURL(jsonBlob), fileName: job?.fileName ?? 'yorven-demo-export.json' } as T;
+    return { url: URL.createObjectURL(jsonBlob), fileName: job?.fileName ?? 'nordic-demo-export.json' } as T;
   }
 
   if (p === '/api/organization') {

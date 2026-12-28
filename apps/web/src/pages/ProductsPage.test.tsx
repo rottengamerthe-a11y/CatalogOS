@@ -89,6 +89,8 @@ describe('Phase 3.21 — ProductsPage identity filtering', () => {
     expect(screen.getByText('Manual')).toBeInTheDocument();
     expect(screen.getByText('Family: DPX3 250 TM')).toBeInTheDocument();
 
+    await user.click(screen.getByRole('button', { name: /filters/i }));
+
     const familySelect = screen.getByLabelText('Filter by product family');
     const identitySelect = screen.getByLabelText('Filter by identity status');
 

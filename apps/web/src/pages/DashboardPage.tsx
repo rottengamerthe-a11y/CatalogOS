@@ -3,22 +3,19 @@ import { useQuery } from '@tanstack/react-query';
 import {
   AlertTriangle,
   ArrowRight,
-  ArrowUpRight,
-  Boxes,
   CheckCircle2,
   ClipboardCheck,
   FileDown,
   FileSpreadsheet,
   PackageSearch,
-  Sparkles,
   Tags,
   Upload,
 } from 'lucide-react';
-import type { CatalogueProject, UsageSummary } from '@catalogos/shared';
+import type { CatalogueProject } from '@catalogos/shared';
 import { api } from '@/lib/api';
 import { cn, formatRelative, percent } from '@/lib/format';
 import type { DashboardResponse } from '@/lib/types';
-import { Badge, Button, Card, CardHeader, EmptyState, PageHeader, Progress, Skeleton, StatusPill } from '@/components/ui';
+import { Badge, Button, Card, CardHeader, EmptyState, PageHeader, Progress, Skeleton, StatBar, StatusPill } from '@/components/ui';
 
 function useActiveProject() {
   const projectId = localStorage.getItem('catalogos.projectId');
@@ -29,57 +26,6 @@ function useActiveProject() {
   });
 }
 
-function Metric({
-  label,
-  value,
-  suffix,
-  detail,
-  to,
-  tone = 'default',
-  icon,
-}: {
-  label: string;
-  value: number | string;
-  suffix?: string;
-  detail: string;
-  to: string;
-  tone?: 'default' | 'danger' | 'accent' | 'success';
-  icon: React.ReactNode;
-}) {
-  return (
-    <Link
-      to={to}
-      className="group relative overflow-hidden rounded-md border border-line bg-surface p-4 shadow-card transition-colors hover:border-ink/30"
-    >
-      <div className="flex items-start justify-between gap-2">
-        <div className="label-mono">{label}</div>
-        <span
-          className={cn(
-            'flex h-7 w-7 items-center justify-center rounded-sm border',
-            tone === 'danger'
-              ? 'border-danger/20 bg-danger-soft text-danger'
-              : tone === 'accent'
-                ? 'border-accent/20 bg-accent-soft text-accent-dark'
-                : tone === 'success'
-                  ? 'border-signal/20 bg-signal-soft text-signal'
-                  : 'border-line bg-paper text-muted',
-          )}
-        >
-          {icon}
-        </span>
-      </div>
-      <div className="mt-3 flex items-baseline gap-1.5">
-        <span className="text-[30px] font-semibold leading-none tracking-[-0.04em] text-ink">{value}</span>
-        {suffix && <span className="font-mono text-2xs text-muted">{suffix}</span>}
-      </div>
-      <div className="mt-2.5 flex items-center justify-between gap-2">
-        <span className="text-2xs leading-4 text-muted">{detail}</span>
-        <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-line-strong transition-colors group-hover:text-accent" />
-      </div>
-    </Link>
-  );
-}
-
 export default function DashboardPage() {
   const { data: project } = useActiveProject();
   const { data, isLoading } = useQuery({
@@ -87,7 +33,6 @@ export default function DashboardPage() {
     queryFn: () => api<DashboardResponse>(`/api/dashboard${project ? `?projectId=${project.id}` : ''}`),
     refetchInterval: 15_000,
   });
-  const { data: usage } = useQuery({ queryKey: ['usage'], queryFn: () => api<UsageSummary>('/api/usage') });
 
   const base = project ? `/projects/${project.id}` : '/projects';
   const hasProducts = (data?.totalProducts ?? 0) > 0;
@@ -95,30 +40,26 @@ export default function DashboardPage() {
 
   if (isLoading || !data) {
     return (
-      <div className="space-y-6">
-        <Skeleton className="h-16 w-2/3" />
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          {Array.from({ length: 4 }).map((_, i) => (
-            <Skeleton key={i} className="h-[132px]" />
-          ))}
-        </div>
+      <div className="space-y-5">
+        <Skeleton className="h-14 w-2/3" />
+        <Skeleton className="h-24" />
         <Skeleton className="h-64" />
       </div>
     );
   }
 
   const critical = data.criticalIssues;
-  const unclassified = data.classificationSuggested + (data.totalProducts - data.classificationComplete - data.classificationSuggested);
+  const unclassified = Math.max(0, data.totalProducts - data.classificationComplete - data.classificationSuggested);
+  const needsClassification = Math.max(0, data.totalProducts - data.classificationComplete);
 
   return (
     <div>
       <PageHeader
-        eyebrow={`${new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })} · ${project ? 'Project view' : 'Whole workspace'}`}
-        title="Catalogue overview"
+        title="Catalog overview"
         description={
           project
-            ? `Live readiness of ${project.name}. Every metric is clickable and opens the underlying records.`
-            : 'Workspace-wide readiness across all catalogue projects.'
+            ? `Readiness and review status for ${project.name}.`
+            : 'Workspace readiness across all catalog projects.'
         }
         actions={
           <>
@@ -135,17 +76,9 @@ export default function DashboardPage() {
           </>
         }
         meta={
-          <>
-            {project && <Badge tone="neutral">{project.name}</Badge>}
-            {usage && (
-              <Badge tone="neutral">
-                {usage.subscription.plan} plan · {usage.subscription.productsUsed}/{usage.subscription.productLimit} products
-              </Badge>
-            )}
-            <Badge tone={data.validationPassRate >= 80 ? 'success' : 'warning'} dot>
-              {data.validationPassRate}% validation pass rate
-            </Badge>
-          </>
+          <Badge tone={data.validationPassRate >= 80 ? 'success' : 'warning'} dot>
+            {data.validationPassRate}% validation pass rate
+          </Badge>
         }
       />
 
@@ -154,11 +87,11 @@ export default function DashboardPage() {
           <EmptyState
             icon={<FileSpreadsheet className="h-5 w-5" />}
             title="No product data yet"
-            description="Create a catalogue project and upload an XLSX, CSV, PDF or ZIP. Extracted products appear here with full source traceability."
+            description="Create a catalog project and upload an XLSX, CSV, or PDF to extract products with source traceability."
             action={
               <Link to="/projects">
                 <Button variant="dark" icon={<ArrowRight className="h-4 w-4" />}>
-                  Start a catalogue project
+                  Start a catalog project
                 </Button>
               </Link>
             }
@@ -166,68 +99,60 @@ export default function DashboardPage() {
         </Card>
       ) : (
         <>
-          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            <Metric
-              label="Total products"
-              value={data.totalProducts}
-              suffix="records"
-              detail={`${data.processedProducts} carry source references`}
-              to={`${base}/products`}
-              icon={<Boxes className="h-3.5 w-3.5" />}
-            />
-            <Metric
-              label="Awaiting review"
-              value={data.awaitingReview}
-              suffix="products"
-              detail={`${data.approvedProducts} approved · ${data.statusBreakdown.rejected} rejected`}
-              to={`${base}/products?status=needs_review`}
-              tone="accent"
-              icon={<ClipboardCheck className="h-3.5 w-3.5" />}
-            />
-            <Metric
-              label="Critical issues"
-              value={critical}
-              suffix="products"
-              detail={`${data.missingAttributes} missing required attributes`}
-              to={`${base}/validation?severity=critical`}
-              tone={critical > 0 ? 'danger' : 'success'}
-              icon={<AlertTriangle className="h-3.5 w-3.5" />}
-            />
-            <Metric
-              label="Classification"
-              value={data.classificationComplete}
-              suffix="approved"
-              detail={`${data.classificationSuggested} suggested · ${Math.max(0, unclassified)} unclassified`}
-              to={`${base}/classification`}
-              tone="success"
-              icon={<Tags className="h-3.5 w-3.5" />}
-            />
-          </div>
+          <StatBar
+            items={[
+              {
+                label: 'Total products',
+                value: data.totalProducts,
+                sublabel: `${data.processedProducts} with source references`,
+                to: `${base}/products`,
+              },
+              {
+                label: 'Awaiting review',
+                value: data.awaitingReview,
+                sublabel: `${data.approvedProducts} approved · ${data.statusBreakdown.rejected} rejected`,
+                to: `${base}/products?status=needs_review`,
+                tone: 'accent',
+              },
+              {
+                label: 'Critical issues',
+                value: critical,
+                sublabel: `${data.missingAttributes} missing required`,
+                to: `${base}/validation?severity=critical`,
+                tone: critical > 0 ? 'danger' : 'success',
+              },
+              {
+                label: 'Classification',
+                value: data.classificationComplete,
+                sublabel: `${data.classificationSuggested} suggested · ${unclassified} unclassified`,
+                to: `${base}/classification`,
+                tone: 'success',
+              },
+            ]}
+          />
 
           <div className="mt-3 grid gap-3 lg:grid-cols-[1.55fr_1fr]">
             <Card>
               <CardHeader
-                monoLabel="Catalogue readiness"
                 title="Data completeness"
-                description="Completeness weighs required fields, technical depth and approved classification."
-                actions={<Link to={`${base}/products`} className="text-2xs font-medium text-accent hover:underline">Open product table</Link>}
+                actions={<Link to={`${base}/products`} className="text-xs font-medium text-accent hover:underline">Open product table</Link>}
               />
-              <div className="grid gap-5 px-4 py-5 sm:grid-cols-[190px_1fr] sm:items-center">
+              <div className="grid gap-5 px-4 py-4 sm:grid-cols-[190px_1fr] sm:items-center">
                 <div>
                   <div className="flex items-baseline gap-1">
-                    <span className="text-[46px] font-semibold leading-none tracking-[-0.045em]">{data.completeness}</span>
+                    <span className="text-[42px] font-semibold leading-none tracking-[-0.03em] tabular-nums">{data.completeness}</span>
                     <span className="font-mono text-sm text-muted">%</span>
                   </div>
-                  <div className="mt-1.5 text-2xs text-muted">average across {data.totalProducts} products</div>
+                  <div className="mt-1.5 text-xs text-muted tabular-nums">average across {data.totalProducts} products</div>
                   <Progress value={data.completeness} className="mt-3" />
-                  <div className="mt-3 flex items-center gap-1.5 text-2xs text-muted">
+                  <div className="mt-3 flex items-center gap-1.5 text-xs text-muted tabular-nums">
                     <CheckCircle2 className="h-3.5 w-3.5 text-signal" />
                     {data.validationPassRate}% pass validation
                   </div>
                 </div>
 
                 <div className="space-y-3">
-                  <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-ink/[0.06]">
+                  <div className="flex h-2 w-full overflow-hidden rounded-full bg-ink/[0.06]">
                     {[
                       { key: 'approved', color: 'bg-signal', label: 'Approved' },
                       { key: 'extracted', color: 'bg-info', label: 'Extracted' },
@@ -247,25 +172,25 @@ export default function DashboardPage() {
                       { key: 'needs_review', color: 'bg-accent', label: 'Needs review' },
                       { key: 'rejected', color: 'bg-line-strong', label: 'Rejected' },
                     ].map((segment) => (
-                      <div key={segment.key} className="flex items-center justify-between border-b border-line/70 pb-1.5 text-2xs last:border-0">
+                      <div key={segment.key} className="flex items-center justify-between border-b border-line/70 pb-1.5 text-xs last:border-0">
                         <span className="flex items-center gap-1.5 text-muted">
                           <span className={cn('h-1.5 w-1.5 rounded-full', segment.color)} />
                           {segment.label}
                         </span>
-                        <span className="font-mono text-ink-soft">{breakdown?.[segment.key as keyof typeof breakdown] ?? 0}</span>
+                        <span className="font-mono text-ink-soft tabular-nums">{breakdown?.[segment.key as keyof typeof breakdown] ?? 0}</span>
                       </div>
                     ))}
                   </div>
-                  <div className="flex items-center justify-between border-t border-line pt-2.5 text-2xs text-muted">
+                  <div className="flex items-center justify-between border-t border-line pt-2.5 text-xs text-muted">
                     <span>Average extraction confidence</span>
-                    <span className="font-mono text-ink-soft">{data.averageConfidence}%</span>
+                    <span className="font-mono text-ink-soft tabular-nums">{data.averageConfidence}%</span>
                   </div>
                 </div>
               </div>
             </Card>
 
             <Card>
-              <CardHeader monoLabel="Next actions" title="What needs attention" />
+              <CardHeader title="Attention required" />
               <div className="divide-y divide-line">
                 <ActionRow
                   to={`${base}/validation?severity=critical`}
@@ -280,23 +205,23 @@ export default function DashboardPage() {
                   icon={<ClipboardCheck className="h-4 w-4" />}
                   tone="accent"
                   title={`Review ${data.awaitingReview} extracted product${data.awaitingReview === 1 ? '' : 's'}`}
-                  detail="Approve or correct before distributors receive the data."
+                  detail="Approve or correct before export."
                   count={data.awaitingReview}
                 />
                 <ActionRow
                   to={`${base}/classification`}
                   icon={<Tags className="h-4 w-4" />}
                   tone="neutral"
-                  title={`Classify ${Math.max(0, unclassified)} product${unclassified === 1 ? '' : 's'}`}
-                  detail="ETIM mapping suggestions with confidence and attribute gaps."
-                  count={unclassified}
+                  title={`Classify ${needsClassification} product${needsClassification === 1 ? '' : 's'}`}
+                  detail="Review ETIM mapping suggestions and attribute gaps."
+                  count={needsClassification}
                 />
                 <ActionRow
                   to={`${base}/exports`}
                   icon={<PackageSearch className="h-4 w-4" />}
                   tone="neutral"
-                  title="Prepare a distributor export"
-                  detail="Excel, CSV or JSON. Validation runs before generation."
+                  title="Prepare distributor export"
+                  detail="Excel, CSV, or JSON with pre-export validation."
                   count={data.approvedProducts}
                 />
               </div>
@@ -306,9 +231,8 @@ export default function DashboardPage() {
           <div className="mt-3 grid gap-3 lg:grid-cols-2">
             <Card>
               <CardHeader
-                monoLabel="Ingestion"
                 title="Recent uploads"
-                actions={<Link to={base} className="text-2xs font-medium text-accent hover:underline">Manage files</Link>}
+                actions={<Link to={base} className="text-xs font-medium text-accent hover:underline">Manage files</Link>}
               />
               {data.recentUploads.length === 0 ? (
                 <EmptyState icon={<Upload className="h-5 w-5" />} title="No uploads yet" description="Upload a spreadsheet or datasheet to start a processing job." />
@@ -364,12 +288,11 @@ export default function DashboardPage() {
             </Card>
           </div>
 
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-md border border-dashed border-line-strong bg-surface/60 px-4 py-3">
-            <div className="flex items-center gap-2 text-2xs text-muted">
-              <Sparkles className="h-3.5 w-3.5 text-accent" />
-              Managed onboarding is available if you want the CatalogOS team to prepare the first catalogue with you.
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-md border border-line bg-surface px-4 py-2.5">
+            <div className="text-xs text-muted">
+              Managed onboarding is available for source cleanup, extraction tuning, and export setup.
             </div>
-            <Link to="/onboarding" className="text-2xs font-medium text-accent hover:underline">
+            <Link to="/onboarding" className="text-xs font-medium text-accent hover:underline">
               Request onboarding →
             </Link>
           </div>

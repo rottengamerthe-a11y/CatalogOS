@@ -9,6 +9,7 @@ import {
   type TextareaHTMLAttributes,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { Link } from 'react-router-dom';
 import { AlertTriangle, Check, Info, Loader2, X } from 'lucide-react';
 import { cn } from '@/lib/format';
 
@@ -223,7 +224,7 @@ export function SeverityBadge({ severity }: { severity: string }) {
 // Containers
 // ---------------------------------------------------------------------------
 export function Card({ className, children }: { className?: string; children: ReactNode }) {
-  return <div className={cn('rounded-md border border-line bg-surface shadow-card', className)}>{children}</div>;
+  return <div className={cn('rounded-md border border-line bg-surface', className)}>{children}</div>;
 }
 
 export function CardHeader({
@@ -231,7 +232,6 @@ export function CardHeader({
   description,
   actions,
   className,
-  monoLabel,
 }: {
   title: ReactNode;
   description?: ReactNode;
@@ -240,11 +240,10 @@ export function CardHeader({
   monoLabel?: string;
 }) {
   return (
-    <div className={cn('flex flex-wrap items-start justify-between gap-3 border-b border-line px-4 py-3.5', className)}>
+    <div className={cn('flex flex-wrap items-start justify-between gap-3 border-b border-line px-4 py-3', className)}>
       <div className="min-w-0">
-        {monoLabel && <div className="label-mono mb-1">{monoLabel}</div>}
         <div className="text-sm font-semibold text-ink">{title}</div>
-        {description && <div className="mt-0.5 text-2xs text-muted">{description}</div>}
+        {description && <div className="mt-0.5 text-xs text-muted">{description}</div>}
       </div>
       {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
     </div>
@@ -448,13 +447,13 @@ export function Tabs<T extends string>({
   className?: string;
 }) {
   return (
-    <div className={cn('flex gap-0.5 overflow-x-auto border-b border-line', className)}>
+    <div className={cn('flex gap-0.5 overflow-x-auto overflow-y-hidden border-b border-line', className)}>
       {tabs.map((tab) => (
         <button
           key={tab.value}
           onClick={() => onChange(tab.value)}
           className={cn(
-            'relative -mb-px flex items-center gap-2 whitespace-nowrap border-b-2 px-3 py-2 text-[13px] font-medium transition-colors',
+            'relative flex items-center gap-2 whitespace-nowrap border-b-2 px-3 py-2 text-[13px] font-medium transition-colors',
             value === tab.value
               ? 'border-accent text-ink'
               : 'border-transparent text-muted hover:border-line-strong hover:text-ink',
@@ -520,14 +519,86 @@ export function PageHeader({
   meta?: ReactNode;
 }) {
   return (
-    <div className="mb-6 flex flex-wrap items-end justify-between gap-4 border-b border-line pb-5">
+    <div className="mb-5 flex flex-wrap items-end justify-between gap-4 border-b border-line pb-4">
       <div className="min-w-0">
-        {eyebrow && <div className="label-mono mb-2">{eyebrow}</div>}
-        <h1 className="text-[26px] font-semibold leading-tight tracking-[-0.03em] text-ink">{title}</h1>
-        {description && <p className="mt-1.5 max-w-2xl text-[13px] leading-5 text-muted">{description}</p>}
-        {meta && <div className="mt-3 flex flex-wrap items-center gap-2">{meta}</div>}
+        {eyebrow && <div className="mb-1.5 text-xs font-medium text-muted">{eyebrow}</div>}
+        <h1 className="text-[22px] font-semibold leading-tight tracking-[-0.025em] text-ink">{title}</h1>
+        {description && <p className="mt-1 max-w-2xl text-[13px] leading-5 text-muted">{description}</p>}
+        {meta && <div className="mt-2.5 flex flex-wrap items-center gap-2">{meta}</div>}
       </div>
       {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+    </div>
+  );
+}
+
+export interface StatBarItem {
+  label: string;
+  value: ReactNode;
+  sublabel?: ReactNode;
+  to?: string;
+  onClick?: () => void;
+  tone?: 'default' | 'accent' | 'success' | 'warning' | 'danger';
+  active?: boolean;
+}
+
+export function StatBar({ items, className }: { items: StatBarItem[]; className?: string }) {
+  const toneClass = (tone: StatBarItem['tone']) => {
+    switch (tone) {
+      case 'accent':
+        return 'text-accent';
+      case 'success':
+        return 'text-signal';
+      case 'warning':
+        return 'text-warn';
+      case 'danger':
+        return 'text-danger';
+      default:
+        return 'text-ink';
+    }
+  };
+
+  return (
+    <div
+      className={cn(
+        'grid divide-y divide-line overflow-hidden rounded-md border border-line bg-surface sm:grid-cols-2 sm:divide-x sm:divide-y-0 xl:grid-cols-4',
+        className,
+      )}
+    >
+      {items.map((item) => {
+        const inner = (
+          <>
+            <div className="text-xs font-medium text-muted">{item.label}</div>
+            <div className={cn('mt-1.5 text-2xl font-semibold leading-none tracking-[-0.02em] tabular-nums', toneClass(item.tone))}>
+              {item.value}
+            </div>
+            {item.sublabel && <div className="mt-1.5 text-xs text-muted tabular-nums">{item.sublabel}</div>}
+          </>
+        );
+        const cellClass = cn(
+          'block px-4 py-3.5 text-left transition-colors',
+          (item.to || item.onClick) && 'hover:bg-paper/60',
+          item.active && 'bg-paper/80',
+        );
+        if (item.to) {
+          return (
+            <Link key={item.label} to={item.to} className={cellClass}>
+              {inner}
+            </Link>
+          );
+        }
+        if (item.onClick) {
+          return (
+            <button key={item.label} type="button" onClick={item.onClick} className={cellClass}>
+              {inner}
+            </button>
+          );
+        }
+        return (
+          <div key={item.label} className={cellClass}>
+            {inner}
+          </div>
+        );
+      })}
     </div>
   );
 }

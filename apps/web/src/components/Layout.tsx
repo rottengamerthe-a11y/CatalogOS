@@ -80,13 +80,14 @@ function BrandMark() {
   return (
     <Link to="/" className="flex items-center gap-2.5">
       <svg viewBox="0 0 32 32" className="h-7 w-7 shrink-0" aria-hidden>
-        <rect width="32" height="32" rx="5" fill="#F5F4EF" />
-        <path d="M8.5 23V9h4.4l3 7.6L18.9 9h4.4v14h-3.1v-8.6l-2.6 6.5h-2L13 14.4V23H8.5Z" fill="#15171A" />
-        <circle cx="24.5" cy="10.5" r="2.2" fill="#D6461D" />
+        <rect width="32" height="32" rx="6" fill="#F5F4EF" />
+        <rect x="7" y="8" width="12" height="3.5" rx="1" fill="#15171A" />
+        <rect x="7" y="14.25" width="18" height="3.5" rx="1" fill="#15171A" />
+        <rect x="7" y="20.5" width="14" height="3.5" rx="1" fill="#D6461D" />
       </svg>
       <div className="leading-none">
         <div className="text-[15px] font-semibold tracking-[-0.02em] text-paper">CatalogOS</div>
-        <div className="mt-1 font-mono text-[9px] uppercase tracking-[0.18em] text-paper/40">Product data</div>
+        <div className="mt-0.5 text-[11px] font-medium text-paper/45">Product data</div>
       </div>
     </Link>
   );
@@ -132,7 +133,7 @@ export function Layout() {
   const closeMobile = () => setMobileOpen(false);
 
   const nav = (
-    <div className="flex h-full flex-col">
+    <div className="flex h-full min-h-0 flex-col">
       <div className="flex items-center justify-between px-4 pb-4 pt-5">
         <BrandMark />
         <button className="lg:hidden rounded-sm p-1 text-paper/60 hover:bg-paper/10" onClick={closeMobile} aria-label="Close menu">
@@ -141,10 +142,10 @@ export function Layout() {
       </div>
 
       <div className="px-3">
-        <label className="mb-1 block font-mono text-[9px] uppercase tracking-[0.16em] text-paper/35">Catalogue project</label>
+        <label className="mb-1 block text-[11px] font-medium text-paper/45">Catalog project</label>
         <div className="relative">
           <select
-            aria-label="Select catalogue project"
+            aria-label="Select catalog project"
             value={activeProject?.id ?? ''}
             onChange={(event) => {
               if (event.target.value) navigate(`/projects/${event.target.value}`);
@@ -169,9 +170,9 @@ export function Layout() {
         )}
       </div>
 
-      <nav className="mt-5 flex-1 space-y-5 overflow-y-auto px-3 pb-4" onClick={closeMobile}>
+      <nav className="sidebar-scroll mt-5 min-h-0 flex-1 space-y-5 overflow-y-auto px-3 pb-4" onClick={closeMobile}>
         <div className="space-y-0.5">
-          <div className="px-2.5 pb-1 font-mono text-[9px] uppercase tracking-[0.16em] text-paper/30">Catalogue</div>
+          <div className="px-2.5 pb-1 text-[11px] font-medium text-paper/40">Catalog</div>
           <NavItem to="/" icon={<LayoutDashboard className="h-4 w-4" />} label="Overview" end />
           <NavItem to={`${projectBase}/products`} icon={<Boxes className="h-4 w-4" />} label="Products" disabled={!activeProject} />
           <NavItem
@@ -265,11 +266,8 @@ export function Layout() {
               </div>
             </div>
             <div className="flex items-center gap-2">
-              <Badge tone="accent" className="hidden font-mono text-[10px] sm:inline-flex">
-                Interactive Demo
-              </Badge>
-              <Badge tone="neutral" className="hidden font-mono uppercase sm:inline-flex">
-                {session?.role}
+              <Badge tone="neutral" className="hidden text-[11px] sm:inline-flex">
+                Demo
               </Badge>
               <Link to={activeProject ? `${projectBase}/products` : '/projects'}>
                 <Button variant="secondary" size="sm" icon={<Plus className="h-3.5 w-3.5" />}>

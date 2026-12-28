@@ -296,18 +296,8 @@ export default function SettingsPage() {
   return (
     <div>
       <PageHeader
-        eyebrow="Workspace"
         title="Settings & team"
-        description="Organization profile, roles, validation policy and the audit trail. Tenant data is isolated at the database level, not just in the interface."
-        meta={
-          <>
-            {session && <Badge tone="neutral">{session.organization.name}</Badge>}
-            <Badge tone="neutral" className="uppercase">
-              {session?.role}
-            </Badge>
-            {usage && <span className="font-mono text-2xs text-muted">{usage.subscription.plan} plan</span>}
-          </>
-        }
+        description="Organization profile, member roles, validation rules, and audit log."
       />
 
       <div className="mb-3">

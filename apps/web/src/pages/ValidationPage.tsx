@@ -2,16 +2,11 @@ import { useEffect, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  AlertTriangle,
   ArrowRight,
   CheckCircle2,
   ChevronRight,
   CircleSlash,
-  Gauge,
-  Info,
   Search,
-  ShieldAlert,
-  ShieldCheck,
   X,
 } from 'lucide-react';
 import type { CatalogueProject, Severity } from '@catalogos/shared';
@@ -29,10 +24,10 @@ import {
   Modal,
   PageHeader,
   Pagination,
-  Progress,
   Select,
   SeverityBadge,
   Skeleton,
+  StatBar,
 } from '@/components/ui';
 
 const PAGE_SIZE = 30;
@@ -43,6 +38,7 @@ export default function ValidationPage() {
   const queryClient = useQueryClient();
   const [searchDraft, setSearchDraft] = useState(params.get('search') ?? '');
   const [active, setActive] = useState<QueueIssue | null>(null);
+  const [showAllQuality, setShowAllQuality] = useState(false);
 
   const severity = params.get('severity') ?? '';
   const status = params.get('status') ?? 'open';
@@ -113,30 +109,22 @@ export default function ValidationPage() {
 
   const qualityStats = quality
     ? [
-        { label: 'Average completeness', value: `${quality.averageCompleteness}%`, alert: false },
-        { label: 'Fully complete', value: quality.completeProducts, alert: false },
-        { label: 'Missing required', value: quality.missingRequiredProducts, alert: true },
-        { label: 'Missing identifiers', value: quality.missingIdentifierProducts, alert: true },
-        { label: 'Duplicate identifiers', value: quality.duplicateIdentifierProducts, alert: true },
-        { label: 'Conflicting specs', value: quality.conflictingSpecProducts, alert: true },
-        { label: 'Unverified attributes', value: quality.unverifiedAttributeProducts, alert: true },
-        { label: 'Awaiting evidence', value: quality.awaitingEvidenceReviewProducts, alert: true },
-        { label: 'Short descriptions', value: quality.shortDescriptionProducts, alert: false },
-        { label: 'Uncategorised', value: quality.uncategorizedProducts, alert: false },
+        { label: 'Avg completeness', value: `${quality.averageCompleteness}%`, numeric: quality.averageCompleteness, alert: false },
+        { label: 'Complete', value: quality.completeProducts, numeric: quality.completeProducts, alert: false },
+        { label: 'Missing required', value: quality.missingRequiredProducts, numeric: quality.missingRequiredProducts, alert: true },
+        { label: 'Missing IDs', value: quality.missingIdentifierProducts, numeric: quality.missingIdentifierProducts, alert: true },
+        { label: 'Duplicates', value: quality.duplicateIdentifierProducts, numeric: quality.duplicateIdentifierProducts, alert: true },
+        { label: 'Conflicts', value: quality.conflictingSpecProducts, numeric: quality.conflictingSpecProducts, alert: true },
+        { label: 'Unverified attrs', value: quality.unverifiedAttributeProducts, numeric: quality.unverifiedAttributeProducts, alert: true },
+        { label: 'Awaiting evidence', value: quality.awaitingEvidenceReviewProducts, numeric: quality.awaitingEvidenceReviewProducts, alert: true },
+        { label: 'Short descriptions', value: quality.shortDescriptionProducts, numeric: quality.shortDescriptionProducts, alert: false },
+        { label: 'Uncategorized', value: quality.uncategorizedProducts, numeric: quality.uncategorizedProducts, alert: false },
       ]
     : [];
 
-  const bucketTotal = quality
-    ? quality.buckets.complete + quality.buckets.good + quality.buckets.partial + quality.buckets.weak
-    : 0;
-  const bucketRows = quality
-    ? [
-        { label: 'Complete', value: quality.buckets.complete, tone: 'bg-signal' },
-        { label: 'Good', value: quality.buckets.good, tone: 'bg-accent' },
-        { label: 'Partial', value: quality.buckets.partial, tone: 'bg-warn' },
-        { label: 'Weak', value: quality.buckets.weak, tone: 'bg-danger' },
-      ]
-    : [];
+  const visibleQualityStats = showAllQuality
+    ? qualityStats
+    : qualityStats.filter((s) => s.numeric > 0 || s.label === 'Avg completeness');
 
   const resolve = useMutation({
     mutationFn: (input: { id: string; status: 'approved' | 'rejected'; applyCorrection?: boolean }) =>
@@ -170,13 +158,13 @@ export default function ValidationPage() {
         eyebrow={
           <span className="flex items-center gap-1.5">
             <Link to={base} className="hover:text-accent">
-              {project?.name ?? 'Catalogue project'}
+              {project?.name ?? 'Catalog project'}
             </Link>
             <ChevronRight className="h-3 w-3" /> Validation
           </span>
         }
         title="Validation queue"
-        description="Cross-document conflicts, duplicates, missing required fields and unit problems. Approving an issue either applies the suggested correction or closes it as reviewed."
+        description="Resolve data conflicts, duplicates, and missing required attributes."
         actions={
           <Link to={`${base}/products`}>
             <Button variant="dark" icon={<ArrowRight className="h-4 w-4" />}>
@@ -184,175 +172,61 @@ export default function ValidationPage() {
             </Button>
           </Link>
         }
-        meta={
-          <>
-            <Badge tone={counts.critical > 0 ? 'danger' : 'success'} dot>
-              {counts.critical} critical
-            </Badge>
-            <Badge tone={counts.warning > 0 ? 'warning' : 'neutral'} dot>
-              {counts.warning} warnings
-            </Badge>
-            <Badge tone="info" dot>
-              {counts.info} informational
-            </Badge>
-            <span className="font-mono text-2xs text-muted">{counts.total} open issues</span>
-          </>
-        }
       />
 
-      <div className="mb-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        {[
-          {
-            label: 'Critical',
-            value: counts.critical,
-            detail: 'Block export until resolved',
-            icon: ShieldAlert,
-            tone: 'danger' as const,
-          },
-          {
-            label: 'Warnings',
-            value: counts.warning,
-            detail: 'Review before publishing',
-            icon: AlertTriangle,
-            tone: 'warning' as const,
-          },
-          {
-            label: 'Informational',
-            value: counts.info,
-            detail: 'Naming and formatting hints',
-            icon: Info,
-            tone: 'info' as const,
-          },
-          {
-            label: 'Rules applied',
-            value: rules.length,
-            detail: 'Active rules with open findings',
-            icon: ShieldCheck,
-            tone: 'neutral' as const,
-          },
-        ].map((tile) => (
-          <Card key={tile.label} className="flex items-start justify-between gap-3 p-4">
-            <div>
-              <div className="label-mono">{tile.label}</div>
-              <div className="mt-2 font-mono text-2xl leading-none text-ink">{tile.value}</div>
-              <div className="mt-1.5 text-2xs text-muted">{tile.detail}</div>
-            </div>
-            <span
-              className={cn(
-                'flex h-7 w-7 items-center justify-center rounded-sm border',
-                tile.tone === 'danger'
-                  ? 'border-danger/20 bg-danger-soft text-danger'
-                  : tile.tone === 'warning'
-                    ? 'border-warn/25 bg-warn-soft text-warn'
-                    : tile.tone === 'info'
-                      ? 'border-info/20 bg-info-soft text-info'
-                      : 'border-line bg-paper text-muted',
-              )}
-            >
-              <tile.icon className="h-3.5 w-3.5" />
-            </span>
-          </Card>
-        ))}
-      </div>
+      <StatBar
+        className="mb-3"
+        items={[
+          { label: 'Critical', value: counts.critical, sublabel: 'Block export', tone: counts.critical > 0 ? 'danger' : 'default' },
+          { label: 'Warnings', value: counts.warning, sublabel: 'Review before export', tone: counts.warning > 0 ? 'warning' : 'default' },
+          { label: 'Informational', value: counts.info, sublabel: 'Formatting notices' },
+          { label: 'Active rules', value: rules.length, sublabel: `${counts.total} open findings` },
+        ]}
+      />
 
       {quality && quality.totalProducts > 0 && (
-        <Card className="mb-3">
-          <CardHeader
-            monoLabel="Data quality"
-            title="Catalogue completeness"
-            description="Measured per product from required fields, category-specific attributes, identifiers, source evidence and conflicting claims. Missing values are reported, never invented."
-            actions={<Gauge className="h-4 w-4 text-muted" />}
-          />
-          <div className="grid gap-2 p-4 sm:grid-cols-2 lg:grid-cols-5">
-            {qualityStats.map((stat) => (
-              <div key={stat.label} className="rounded-sm border border-line bg-paper/40 px-3 py-2">
-                <div className="label-mono">{stat.label}</div>
-                <div
-                  className={cn(
-                    'mt-1 font-mono text-lg leading-none',
-                    stat.alert && Number(stat.value) > 0 ? 'text-danger' : 'text-ink',
-                  )}
-                >
-                  {stat.value}
-                </div>
-              </div>
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-md border border-line bg-surface px-3 py-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {visibleQualityStats.map((stat) => (
+              <span
+                key={stat.label}
+                className={cn(
+                  'inline-flex items-center gap-1.5 rounded-sm border px-2 py-0.5 text-xs',
+                  stat.alert && stat.numeric > 0
+                    ? 'border-danger/20 bg-danger-soft text-danger'
+                    : 'border-line bg-paper/60 text-ink-soft',
+                )}
+              >
+                <span className="text-muted">{stat.label}</span>
+                <span className="font-mono font-medium tabular-nums">{stat.value}</span>
+              </span>
+            ))}
+            {quality.issuesByRule.map((rule) => (
+              <button
+                key={rule.ruleCode}
+                onClick={() => updateParam('ruleCode', rule.ruleCode)}
+                className={cn(
+                  'inline-flex items-center gap-1.5 rounded-sm border px-2 py-0.5 font-mono text-[11px] hover:border-ink/30',
+                  rule.severity === 'critical'
+                    ? 'border-danger/20 bg-danger-soft text-danger'
+                    : rule.severity === 'warning'
+                      ? 'border-warn/25 bg-warn-soft text-warn'
+                      : 'border-line bg-paper/60 text-ink-soft',
+                )}
+              >
+                {rule.ruleCode}
+                <span className="opacity-70 tabular-nums">{rule.count}</span>
+              </button>
             ))}
           </div>
-
-          <div className="border-t border-line px-4 py-3">
-            <div className="mb-2 flex items-center justify-between">
-              <span className="label-mono">Completeness distribution</span>
-              <span className="font-mono text-[10px] text-muted">
-                {quality.categorizedProducts} categorised · {quality.uncategorizedProducts} uncategorised
-              </span>
-            </div>
-            <div className="flex h-2 overflow-hidden rounded-full bg-ink/[0.07]">
-              {bucketRows.map((bucket) => (
-                <div
-                  key={bucket.label}
-                  className={bucket.tone}
-                  style={{ width: `${bucketTotal > 0 ? (bucket.value / bucketTotal) * 100 : 0}%` }}
-                  title={`${bucket.label}: ${bucket.value}`}
-                />
-              ))}
-            </div>
-            <div className="mt-2 flex flex-wrap gap-3">
-              {bucketRows.map((bucket) => (
-                <span key={bucket.label} className="flex items-center gap-1.5 font-mono text-[10px] text-muted">
-                  <span className={cn('h-1.5 w-1.5 rounded-full', bucket.tone)} />
-                  {bucket.label} {bucket.value}
-                </span>
-              ))}
-            </div>
-            <Progress value={quality.averageCompleteness} className="mt-3" tone={quality.averageCompleteness >= 80 ? 'success' : 'accent'} />
-          </div>
-
-          <div className="grid gap-4 border-t border-line px-4 py-3 sm:grid-cols-2">
-            <div>
-              <div className="label-mono mb-1.5">Open findings by rule</div>
-              <div className="flex flex-wrap gap-1.5">
-                {quality.issuesByRule.length === 0 ? (
-                  <span className="text-2xs text-muted">No open findings.</span>
-                ) : (
-                  quality.issuesByRule.map((rule) => (
-                    <button
-                      key={rule.ruleCode}
-                      onClick={() => updateParam('ruleCode', rule.ruleCode)}
-                      className={cn(
-                        'inline-flex items-center gap-1.5 rounded-sm border px-2 py-1 font-mono text-[10px] hover:border-ink/30',
-                        rule.severity === 'critical'
-                          ? 'border-danger/20 bg-danger-soft text-danger'
-                          : rule.severity === 'warning'
-                            ? 'border-warn/25 bg-warn-soft text-warn'
-                            : 'border-line bg-paper/60 text-ink-soft',
-                      )}
-                    >
-                      {rule.ruleCode}
-                      <span className="opacity-70">{rule.count}</span>
-                    </button>
-                  ))
-                )}
-              </div>
-            </div>
-            <div>
-              <div className="label-mono mb-1.5">Products by category</div>
-              {quality.categories.length === 0 ? (
-                <span className="text-2xs text-muted">No categories assigned.</span>
-              ) : (
-                <div className="max-h-[150px] space-y-1 overflow-y-auto">
-                  {quality.categories.map((row) => (
-                    <div key={row.categoryId ?? row.name} className="flex items-center gap-2 text-2xs">
-                      <span className="min-w-0 flex-1 truncate text-ink-soft">{row.name}</span>
-                      <span className="font-mono text-muted">{row.products}</span>
-                      <span className="w-10 text-right font-mono text-muted">{row.averageCompleteness}%</span>
-                      {row.missingRequired > 0 && <Badge tone="warning">{row.missingRequired} missing</Badge>}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-        </Card>
+          <button
+            type="button"
+            onClick={() => setShowAllQuality((prev) => !prev)}
+            className="text-xs font-medium text-muted hover:text-ink"
+          >
+            {showAllQuality ? 'Hide zeros' : 'Show all metrics'}
+          </button>
+        </div>
       )}
 
       <Card>

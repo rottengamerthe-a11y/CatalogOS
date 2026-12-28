@@ -11,6 +11,7 @@ import {
   FileDown,
   FolderTree,
   Search,
+  SlidersHorizontal,
   Tag,
   Tags,
   Trash2,
@@ -83,6 +84,17 @@ export default function ProductsPage() {
   const [bulkBrandOpen, setBulkBrandOpen] = useState(false);
   const [bulkBrand, setBulkBrand] = useState('');
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+
+  const secondaryFilterCount = [
+    categoryId,
+    productFamily,
+    nameResolutionStatus,
+    issue,
+    classification,
+    evidence,
+    duplicate,
+  ].filter(Boolean).length;
 
   useEffect(() => setSearchDraft(search), [search]);
 
@@ -225,13 +237,12 @@ export default function ProductsPage() {
         eyebrow={
           <span className="flex items-center gap-1.5">
             <Link to={`/projects/${projectId}`} className="hover:text-accent">
-              {project?.name ?? 'Catalogue project'}
+              {project?.name ?? 'Catalog project'}
             </Link>
             <ChevronRight className="h-3 w-3" /> Products
           </span>
         }
         title="Product records"
-        description="Every row is a product assembled from one or more source documents. Open a record to inspect its fields, source references and validation issues."
         actions={
           <>
             <Link to={`${base}/validation`}>
@@ -292,83 +303,116 @@ export default function ProductsPage() {
             ))}
           </Select>
           <Select value={category} onChange={(event) => updateParam('category', event.target.value)} className="h-8 w-auto text-[13px]" aria-label="Filter by category">
-            <option value="">All category text</option>
+            <option value="">All categories</option>
             {(data?.categories ?? []).map((value) => (
               <option key={value} value={value}>
                 {value}
               </option>
             ))}
           </Select>
-          <Select
-            value={categoryId}
-            onChange={(event) => updateParam('categoryId', event.target.value)}
-            className="h-8 w-auto text-[13px]"
-            aria-label="Filter by structured category"
-          >
-            <option value="">All taxonomy categories</option>
-            {categoryOptions.map(({ node, depth }) => (
-              <option key={node.id} value={node.id}>
-                {'— '.repeat(depth)}
-                {node.name}
-              </option>
-            ))}
-          </Select>
-          <Select
-            value={productFamily}
-            onChange={(event) => updateParam('productFamily', event.target.value)}
-            className="h-8 w-auto text-[13px]"
-            aria-label="Filter by product family"
-          >
-            <option value="">All product families</option>
-            {(data?.productFamilies ?? []).map((value) => (
-              <option key={value} value={value}>
-                {value}
-              </option>
-            ))}
-          </Select>
-          <Select
-            value={nameResolutionStatus}
-            onChange={(event) => updateParam('nameResolutionStatus', event.target.value)}
-            className="h-8 w-auto text-[13px]"
-            aria-label="Filter by identity status"
-          >
-            <option value="">All identity states</option>
-            {NAME_RESOLUTION_STATUSES.map((value) => (
-              <option key={value} value={value}>
-                {getNameResolutionMeta(value).label}
-              </option>
-            ))}
-          </Select>
-          <Select value={issue} onChange={(event) => updateParam('issue', event.target.value)} className="h-8 w-auto text-[13px]" aria-label="Filter by issues">
-            <option value="">Any issues</option>
-            <option value="critical">Critical only</option>
-            <option value="open">Open issues</option>
-            <option value="missing">Missing required</option>
-          </Select>
-          <Select
-            value={classification}
-            onChange={(event) => updateParam('classification', event.target.value)}
-            className="h-8 w-auto text-[13px]"
-            aria-label="Filter by classification"
-          >
-            <option value="">Any classification</option>
-            <option value="missing">Unclassified</option>
-            <option value="suggested">Suggested</option>
-            <option value="approved">Approved</option>
-          </Select>
-          <Select value={evidence} onChange={(event) => updateParam('evidence', event.target.value)} className="h-8 w-auto text-[13px]" aria-label="Filter by evidence">
-            <option value="">Any evidence</option>
-            <option value="verified">Verified evidence</option>
-            <option value="unverified">Needs review</option>
-            <option value="conflict">Conflicting values</option>
-            <option value="approved">Approved evidence</option>
-            <option value="rejected">Rejected evidence</option>
-            <option value="missing">Missing required</option>
-          </Select>
-          <Select value={duplicate} onChange={(event) => updateParam('duplicate', event.target.value)} className="h-8 w-auto text-[13px]" aria-label="Filter by duplicates">
-            <option value="">Any duplicate state</option>
-            <option value="potential">Possible duplicates</option>
-          </Select>
+          <div className="relative">
+            <Button
+              type="button"
+              size="sm"
+              variant={secondaryFilterCount > 0 ? 'dark' : 'secondary'}
+              icon={<SlidersHorizontal className="h-3.5 w-3.5" />}
+              onClick={() => setFiltersOpen((prev) => !prev)}
+            >
+              Filters
+              {secondaryFilterCount > 0 && (
+                <span className="ml-1 rounded-sm bg-paper/20 px-1.5 py-0.5 font-mono text-[10px] leading-none tabular-nums">
+                  {secondaryFilterCount}
+                </span>
+              )}
+            </Button>
+            {filtersOpen && (
+              <div className="absolute right-0 top-10 z-30 w-[300px] rounded-md border border-line bg-surface p-3 shadow-pop">
+                <div className="mb-2.5 flex items-center justify-between border-b border-line pb-2">
+                  <span className="text-xs font-semibold text-ink">Additional filters</span>
+                  <button
+                    type="button"
+                    onClick={() => setFiltersOpen(false)}
+                    className="rounded-sm p-0.5 text-muted hover:text-ink"
+                    aria-label="Close filters"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+                <div className="space-y-2.5">
+                  <Select
+                    value={categoryId}
+                    onChange={(event) => updateParam('categoryId', event.target.value)}
+                    className="h-8 w-full text-[13px]"
+                    aria-label="Filter by structured category"
+                  >
+                    <option value="">All taxonomy categories</option>
+                    {categoryOptions.map(({ node, depth }) => (
+                      <option key={node.id} value={node.id}>
+                        {'— '.repeat(depth)}
+                        {node.name}
+                      </option>
+                    ))}
+                  </Select>
+                  <Select
+                    value={productFamily}
+                    onChange={(event) => updateParam('productFamily', event.target.value)}
+                    className="h-8 w-full text-[13px]"
+                    aria-label="Filter by product family"
+                  >
+                    <option value="">All product families</option>
+                    {(data?.productFamilies ?? []).map((value) => (
+                      <option key={value} value={value}>
+                        {value}
+                      </option>
+                    ))}
+                  </Select>
+                  <Select
+                    value={nameResolutionStatus}
+                    onChange={(event) => updateParam('nameResolutionStatus', event.target.value)}
+                    className="h-8 w-full text-[13px]"
+                    aria-label="Filter by identity status"
+                  >
+                    <option value="">All identity states</option>
+                    {NAME_RESOLUTION_STATUSES.map((value) => (
+                      <option key={value} value={value}>
+                        {getNameResolutionMeta(value).label}
+                      </option>
+                    ))}
+                  </Select>
+                  <Select value={issue} onChange={(event) => updateParam('issue', event.target.value)} className="h-8 w-full text-[13px]" aria-label="Filter by issues">
+                    <option value="">Any issues</option>
+                    <option value="critical">Critical only</option>
+                    <option value="open">Open issues</option>
+                    <option value="missing">Missing required</option>
+                  </Select>
+                  <Select
+                    value={classification}
+                    onChange={(event) => updateParam('classification', event.target.value)}
+                    className="h-8 w-full text-[13px]"
+                    aria-label="Filter by classification"
+                  >
+                    <option value="">Any classification</option>
+                    <option value="missing">Unclassified</option>
+                    <option value="suggested">Suggested</option>
+                    <option value="approved">Approved</option>
+                  </Select>
+                  <Select value={evidence} onChange={(event) => updateParam('evidence', event.target.value)} className="h-8 w-full text-[13px]" aria-label="Filter by evidence">
+                    <option value="">Any evidence</option>
+                    <option value="verified">Verified evidence</option>
+                    <option value="unverified">Needs review</option>
+                    <option value="conflict">Conflicting values</option>
+                    <option value="approved">Approved evidence</option>
+                    <option value="rejected">Rejected evidence</option>
+                    <option value="missing">Missing required</option>
+                  </Select>
+                  <Select value={duplicate} onChange={(event) => updateParam('duplicate', event.target.value)} className="h-8 w-full text-[13px]" aria-label="Filter by duplicates">
+                    <option value="">Any duplicate state</option>
+                    <option value="potential">Possible duplicates</option>
+                  </Select>
+                </div>
+              </div>
+            )}
+          </div>
         </div>
 
         {selected.size > 0 && (
