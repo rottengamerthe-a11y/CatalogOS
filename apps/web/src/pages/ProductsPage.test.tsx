@@ -86,8 +86,7 @@ describe('Phase 3.21 — ProductsPage identity filtering', () => {
     renderProducts();
 
     expect(await screen.findByText('DPX3 250 Isolating Switch 3P')).toBeInTheDocument();
-    expect(screen.getByText('Manual')).toBeInTheDocument();
-    expect(screen.getByText('Family: DPX3 250 TM')).toBeInTheDocument();
+    expect(screen.getByText('DPX3 250 TM')).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: /filters/i }));
 

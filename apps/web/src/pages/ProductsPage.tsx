@@ -1,19 +1,16 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowDown,
   ArrowUp,
-  ArrowUpDown,
   Boxes,
-  CheckCheck,
-  ChevronRight,
   FileDown,
   FolderTree,
+  Plus,
   Search,
   SlidersHorizontal,
   Tag,
-  Tags,
   Trash2,
   X,
 } from 'lucide-react';
@@ -59,6 +56,7 @@ function flattenCategories(nodes: CategoryTreeNode[], depth = 0): FlatCategory[]
 
 export default function ProductsPage() {
   const { projectId = '' } = useParams();
+  const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const queryClient = useQueryClient();
 
@@ -85,8 +83,10 @@ export default function ProductsPage() {
   const [bulkBrand, setBulkBrand] = useState('');
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [density, setDensity] = useState<'standard' | 'compact'>('standard');
 
   const secondaryFilterCount = [
+    category,
     categoryId,
     productFamily,
     nameResolutionStatus,
@@ -231,193 +231,246 @@ export default function ProductsPage() {
 
   const base = `/projects/${projectId}`;
 
+  const activeStatusTab = issue === 'open' ? 'has_issues' : status || 'all';
+  const selectStatusTab = (tab: string) => {
+    const next = new URLSearchParams(params);
+    next.delete('page');
+    if (tab === 'all') {
+      next.delete('status');
+      next.delete('issue');
+    } else if (tab === 'has_issues') {
+      next.delete('status');
+      next.set('issue', 'open');
+    } else {
+      next.delete('issue');
+      next.set('status', tab);
+    }
+    setParams(next, { replace: true });
+  };
+
   return (
     <div>
       <PageHeader
-        eyebrow={
-          <span className="flex items-center gap-1.5">
-            <Link to={`/projects/${projectId}`} className="hover:text-accent">
-              {project?.name ?? 'Catalog project'}
-            </Link>
-            <ChevronRight className="h-3 w-3" /> Products
+        title="Products"
+        meta={
+          <span className="text-xs font-medium text-muted tabular-nums">
+            {data?.total ?? 0}
+            {isFetching ? ' · updating…' : ''}
           </span>
         }
-        title="Product records"
         actions={
           <>
-            <Link to={`${base}/validation`}>
-              <Button variant="secondary" icon={<CheckCheck className="h-4 w-4" />}>
-                Validation
+            <Link to={`${base}/exports`}>
+              <Button variant="secondary" icon={<FileDown className="h-3.5 w-3.5" />}>
+                Export
               </Button>
             </Link>
             <Link to={base}>
-              <Button variant="dark" icon={<Boxes className="h-4 w-4" />}>
-                Add source files
+              <Button variant="primary" icon={<Plus className="h-3.5 w-3.5" />}>
+                Add files
               </Button>
             </Link>
-          </>
-        }
-        meta={
-          <>
-            <span className="font-mono text-2xs text-muted">{data?.total ?? 0} products</span>
-            {isFetching && <span className="text-2xs text-muted">refreshing…</span>}
-            {filtersActive && (
-              <button onClick={clearFilters} className="text-2xs font-medium text-accent hover:underline">
-                Clear filters
-              </button>
-            )}
           </>
         }
       />
 
-      <Card>
-        <div className="flex flex-wrap items-center gap-2 border-b border-line p-3">
-          <div className="relative min-w-[200px] flex-1">
-            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted" />
-            <Input
-              value={searchDraft}
-              onChange={(event) => setSearchDraft(event.target.value)}
-              placeholder="Search SKU, name or description…"
-              className="h-8 pl-8 text-[13px]"
-              aria-label="Search products"
-            />
-            {searchDraft && (
-              <button
-                className="absolute right-2 top-1/2 -translate-y-1/2 rounded-sm p-0.5 text-muted hover:text-ink"
-                onClick={() => {
-                  setSearchDraft('');
-                  updateSearch('');
-                }}
-                aria-label="Clear search"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            )}
-          </div>
-          <Select value={status} onChange={(event) => updateParam('status', event.target.value)} className="h-8 w-auto text-[13px]" aria-label="Filter by status">
-            <option value="">All statuses</option>
-            {(['extracted', 'needs_review', 'approved', 'rejected'] as ProductStatus[]).map((value) => (
-              <option key={value} value={value}>
-                {value.replace('_', ' ')}
-              </option>
-            ))}
-          </Select>
-          <Select value={category} onChange={(event) => updateParam('category', event.target.value)} className="h-8 w-auto text-[13px]" aria-label="Filter by category">
-            <option value="">All categories</option>
-            {(data?.categories ?? []).map((value) => (
-              <option key={value} value={value}>
-                {value}
-              </option>
-            ))}
-          </Select>
-          <div className="relative">
-            <Button
+      <div className="flex h-10 items-center justify-between gap-4 border-b border-line">
+        <div className="flex h-full items-center gap-1 overflow-x-auto overflow-y-hidden">
+          {[
+            { id: 'all', label: 'All' },
+            { id: 'needs_review', label: 'Needs review' },
+            { id: 'approved', label: 'Approved' },
+            { id: 'extracted', label: 'Extracted' },
+            { id: 'has_issues', label: 'Has issues' },
+          ].map((tab) => (
+            <button
+              key={tab.id}
               type="button"
-              size="sm"
-              variant={secondaryFilterCount > 0 ? 'dark' : 'secondary'}
-              icon={<SlidersHorizontal className="h-3.5 w-3.5" />}
-              onClick={() => setFiltersOpen((prev) => !prev)}
-            >
-              Filters
-              {secondaryFilterCount > 0 && (
-                <span className="ml-1 rounded-sm bg-paper/20 px-1.5 py-0.5 font-mono text-[10px] leading-none tabular-nums">
-                  {secondaryFilterCount}
-                </span>
+              onClick={() => selectStatusTab(tab.id)}
+              className={cn(
+                'flex h-full items-center whitespace-nowrap border-b-2 px-3 text-[13px] font-medium transition-colors',
+                activeStatusTab === tab.id ? 'border-accent text-ink' : 'border-transparent text-muted hover:text-ink',
               )}
-            </Button>
-            {filtersOpen && (
-              <div className="absolute right-0 top-10 z-30 w-[300px] rounded-md border border-line bg-surface p-3 shadow-pop">
-                <div className="mb-2.5 flex items-center justify-between border-b border-line pb-2">
-                  <span className="text-xs font-semibold text-ink">Additional filters</span>
-                  <button
-                    type="button"
-                    onClick={() => setFiltersOpen(false)}
-                    className="rounded-sm p-0.5 text-muted hover:text-ink"
-                    aria-label="Close filters"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+        {filtersActive && (
+          <button onClick={clearFilters} className="shrink-0 text-xs font-medium text-accent hover:underline">
+            Clear filters
+          </button>
+        )}
+      </div>
+
+      <div className="-mx-4 border-b border-line bg-surface sm:-mx-6">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-2 sm:px-6">
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            <div className="relative w-full max-w-[320px]">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted" />
+              <Input
+                value={searchDraft}
+                onChange={(event) => setSearchDraft(event.target.value)}
+                placeholder="Search SKU, name, or attribute…"
+                className="h-8 pl-8 text-[13px]"
+                aria-label="Search products"
+              />
+              {searchDraft && (
+                <button
+                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted hover:text-ink"
+                  onClick={() => {
+                    setSearchDraft('');
+                    updateSearch('');
+                  }}
+                  aria-label="Clear search"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+
+            <div className="relative">
+              <Button
+                type="button"
+                size="sm"
+                variant={secondaryFilterCount > 0 ? 'primary' : 'secondary'}
+                icon={<SlidersHorizontal className="h-3.5 w-3.5" />}
+                onClick={() => setFiltersOpen((prev) => !prev)}
+              >
+                Filters
+                {secondaryFilterCount > 0 && (
+                  <span className="ml-1 rounded bg-white/20 px-1.5 py-0.5 text-[11px] leading-none tabular-nums">
+                    {secondaryFilterCount}
+                  </span>
+                )}
+              </Button>
+              {filtersOpen && (
+                <div className="absolute left-0 top-10 z-30 w-[300px] rounded-md border border-line bg-surface p-3 shadow-pop">
+                  <div className="mb-2.5 flex items-center justify-between border-b border-line pb-2">
+                    <span className="text-xs font-semibold text-ink">Filter products</span>
+                    <button
+                      type="button"
+                      onClick={() => setFiltersOpen(false)}
+                      className="rounded p-0.5 text-muted hover:text-ink"
+                      aria-label="Close filters"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                  <div className="space-y-2">
+                    <Select value={status} onChange={(event) => updateParam('status', event.target.value)} className="h-8 w-full text-[13px]" aria-label="Filter by status">
+                      <option value="">All statuses</option>
+                      {(['extracted', 'needs_review', 'approved', 'rejected'] as ProductStatus[]).map((value) => (
+                        <option key={value} value={value}>
+                          {value.replace('_', ' ')}
+                        </option>
+                      ))}
+                    </Select>
+                    <Select value={category} onChange={(event) => updateParam('category', event.target.value)} className="h-8 w-full text-[13px]" aria-label="Filter by category">
+                      <option value="">All categories</option>
+                      {(data?.categories ?? []).map((value) => (
+                        <option key={value} value={value}>
+                          {value}
+                        </option>
+                      ))}
+                    </Select>
+                    <Select
+                      value={categoryId}
+                      onChange={(event) => updateParam('categoryId', event.target.value)}
+                      className="h-8 w-full text-[13px]"
+                      aria-label="Filter by structured category"
+                    >
+                      <option value="">All taxonomy categories</option>
+                      {categoryOptions.map(({ node, depth }) => (
+                        <option key={node.id} value={node.id}>
+                          {'— '.repeat(depth)}
+                          {node.name}
+                        </option>
+                      ))}
+                    </Select>
+                    <Select
+                      value={productFamily}
+                      onChange={(event) => updateParam('productFamily', event.target.value)}
+                      className="h-8 w-full text-[13px]"
+                      aria-label="Filter by product family"
+                    >
+                      <option value="">All product families</option>
+                      {(data?.productFamilies ?? []).map((value) => (
+                        <option key={value} value={value}>
+                          {value}
+                        </option>
+                      ))}
+                    </Select>
+                    <Select
+                      value={nameResolutionStatus}
+                      onChange={(event) => updateParam('nameResolutionStatus', event.target.value)}
+                      className="h-8 w-full text-[13px]"
+                      aria-label="Filter by identity status"
+                    >
+                      <option value="">All identity states</option>
+                      {NAME_RESOLUTION_STATUSES.map((value) => (
+                        <option key={value} value={value}>
+                          {getNameResolutionMeta(value).label}
+                        </option>
+                      ))}
+                    </Select>
+                    <Select value={issue} onChange={(event) => updateParam('issue', event.target.value)} className="h-8 w-full text-[13px]" aria-label="Filter by issues">
+                      <option value="">Any issues</option>
+                      <option value="critical">Critical only</option>
+                      <option value="open">Open issues</option>
+                      <option value="missing">Missing required</option>
+                    </Select>
+                    <Select
+                      value={classification}
+                      onChange={(event) => updateParam('classification', event.target.value)}
+                      className="h-8 w-full text-[13px]"
+                      aria-label="Filter by classification"
+                    >
+                      <option value="">Any classification</option>
+                      <option value="missing">Unclassified</option>
+                      <option value="suggested">Suggested</option>
+                      <option value="approved">Approved</option>
+                    </Select>
+                    <Select value={evidence} onChange={(event) => updateParam('evidence', event.target.value)} className="h-8 w-full text-[13px]" aria-label="Filter by evidence">
+                      <option value="">Any evidence</option>
+                      <option value="verified">Verified evidence</option>
+                      <option value="unverified">Needs review</option>
+                      <option value="conflict">Conflicting values</option>
+                      <option value="approved">Approved evidence</option>
+                      <option value="rejected">Rejected evidence</option>
+                      <option value="missing">Missing required</option>
+                    </Select>
+                    <Select value={duplicate} onChange={(event) => updateParam('duplicate', event.target.value)} className="h-8 w-full text-[13px]" aria-label="Filter by duplicates">
+                      <option value="">Any duplicate state</option>
+                      <option value="potential">Possible duplicates</option>
+                    </Select>
+                  </div>
                 </div>
-                <div className="space-y-2.5">
-                  <Select
-                    value={categoryId}
-                    onChange={(event) => updateParam('categoryId', event.target.value)}
-                    className="h-8 w-full text-[13px]"
-                    aria-label="Filter by structured category"
-                  >
-                    <option value="">All taxonomy categories</option>
-                    {categoryOptions.map(({ node, depth }) => (
-                      <option key={node.id} value={node.id}>
-                        {'— '.repeat(depth)}
-                        {node.name}
-                      </option>
-                    ))}
-                  </Select>
-                  <Select
-                    value={productFamily}
-                    onChange={(event) => updateParam('productFamily', event.target.value)}
-                    className="h-8 w-full text-[13px]"
-                    aria-label="Filter by product family"
-                  >
-                    <option value="">All product families</option>
-                    {(data?.productFamilies ?? []).map((value) => (
-                      <option key={value} value={value}>
-                        {value}
-                      </option>
-                    ))}
-                  </Select>
-                  <Select
-                    value={nameResolutionStatus}
-                    onChange={(event) => updateParam('nameResolutionStatus', event.target.value)}
-                    className="h-8 w-full text-[13px]"
-                    aria-label="Filter by identity status"
-                  >
-                    <option value="">All identity states</option>
-                    {NAME_RESOLUTION_STATUSES.map((value) => (
-                      <option key={value} value={value}>
-                        {getNameResolutionMeta(value).label}
-                      </option>
-                    ))}
-                  </Select>
-                  <Select value={issue} onChange={(event) => updateParam('issue', event.target.value)} className="h-8 w-full text-[13px]" aria-label="Filter by issues">
-                    <option value="">Any issues</option>
-                    <option value="critical">Critical only</option>
-                    <option value="open">Open issues</option>
-                    <option value="missing">Missing required</option>
-                  </Select>
-                  <Select
-                    value={classification}
-                    onChange={(event) => updateParam('classification', event.target.value)}
-                    className="h-8 w-full text-[13px]"
-                    aria-label="Filter by classification"
-                  >
-                    <option value="">Any classification</option>
-                    <option value="missing">Unclassified</option>
-                    <option value="suggested">Suggested</option>
-                    <option value="approved">Approved</option>
-                  </Select>
-                  <Select value={evidence} onChange={(event) => updateParam('evidence', event.target.value)} className="h-8 w-full text-[13px]" aria-label="Filter by evidence">
-                    <option value="">Any evidence</option>
-                    <option value="verified">Verified evidence</option>
-                    <option value="unverified">Needs review</option>
-                    <option value="conflict">Conflicting values</option>
-                    <option value="approved">Approved evidence</option>
-                    <option value="rejected">Rejected evidence</option>
-                    <option value="missing">Missing required</option>
-                  </Select>
-                  <Select value={duplicate} onChange={(event) => updateParam('duplicate', event.target.value)} className="h-8 w-full text-[13px]" aria-label="Filter by duplicates">
-                    <option value="">Any duplicate state</option>
-                    <option value="potential">Possible duplicates</option>
-                  </Select>
-                </div>
-              </div>
-            )}
+              )}
+            </div>
+          </div>
+
+          <div className="flex items-center rounded-md border border-line bg-subtle p-0.5 text-xs">
+            <button
+              type="button"
+              onClick={() => setDensity('standard')}
+              className={cn('rounded px-2 py-1 font-medium transition-colors', density === 'standard' ? 'bg-surface text-ink' : 'text-muted hover:text-ink')}
+            >
+              Standard
+            </button>
+            <button
+              type="button"
+              onClick={() => setDensity('compact')}
+              className={cn('rounded px-2 py-1 font-medium transition-colors', density === 'compact' ? 'bg-surface text-ink' : 'text-muted hover:text-ink')}
+            >
+              Compact
+            </button>
           </div>
         </div>
 
         {selected.size > 0 && (
-          <div className="flex flex-wrap items-center gap-2 border-b border-line bg-accent-soft/60 px-3 py-2">
-            <span className="font-mono text-2xs text-accent-dark">{selected.size} selected</span>
+          <div className="flex flex-wrap items-center gap-2 border-b border-line bg-accent-soft px-4 py-2 sm:px-6">
+            <span className="text-xs font-semibold text-accent-dark tabular-nums">{selected.size} selected</span>
             <div className="ml-auto flex flex-wrap items-center gap-1.5">
               <Button size="sm" variant="secondary" onClick={() => bulk.mutate({ action: 'approve' })} loading={bulk.isPending}>
                 Approve
@@ -433,7 +486,7 @@ export default function ProductsPage() {
               </Button>
               <Link to={`${base}/exports?productIds=${[...selected].join(',')}`}>
                 <Button size="sm" variant="secondary" icon={<FileDown className="h-3.5 w-3.5" />}>
-                  Export selection
+                  Export
                 </Button>
               </Link>
               <Button size="sm" variant="ghost" onClick={() => setSelected(new Set())}>
@@ -447,7 +500,7 @@ export default function ProductsPage() {
         )}
 
         {isLoading ? (
-          <div className="space-y-2 p-4">
+          <div className="space-y-2 p-6">
             {Array.from({ length: 8 }).map((_, index) => (
               <Skeleton key={index} className="h-9" />
             ))}
@@ -458,8 +511,8 @@ export default function ProductsPage() {
             title={filtersActive ? 'No products match these filters' : 'No products yet'}
             description={
               filtersActive
-                ? 'Try a different status, category or search term.'
-                : 'Upload a price list or datasheet collection to extract the first product records.'
+                ? 'Try a different status, category, or search term.'
+                : 'Upload a price list or datasheet to extract the first product records.'
             }
             action={
               filtersActive ? (
@@ -468,130 +521,107 @@ export default function ProductsPage() {
                 </Button>
               ) : (
                 <Link to={base}>
-                  <Button variant="dark">Add source files</Button>
+                  <Button variant="primary">Add source files</Button>
                 </Link>
               )
             }
           />
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[1160px] border-collapse text-left">
+            <table className="w-full min-w-[960px] border-collapse text-left">
               <thead>
-                <tr className="border-b border-line bg-paper/60">
-                  <th className="w-9 px-3 py-2">
+                <tr className="h-9 border-b border-line bg-subtle">
+                  <th className="w-10 pl-4 pr-2 sm:pl-6">
                     <input
                       type="checkbox"
                       checked={allOnPageSelected}
                       onChange={toggleAll}
                       aria-label="Select all products on this page"
-                      className="h-3.5 w-3.5 rounded-sm border-line-strong"
+                      className="h-3.5 w-3.5 rounded border-line-strong"
                     />
                   </th>
                   <SortHeader label="SKU" sortKey="sku" current={sort} direction={direction} onSort={changeSort} />
                   <SortHeader label="Product" sortKey="name" current={sort} direction={direction} onSort={changeSort} />
+                  <th className="px-3 py-2 text-xs font-medium text-muted">Family</th>
                   <SortHeader label="Category" sortKey="category" current={sort} direction={direction} onSort={changeSort} />
                   <SortHeader label="Status" sortKey="status" current={sort} direction={direction} onSort={changeSort} />
-                  <SortHeader label="Completeness" sortKey="completeness" current={sort} direction={direction} onSort={changeSort} />
-                  <SortHeader label="Issues" sortKey="openIssues" current={sort} direction={direction} onSort={changeSort} />
-                  <th className="px-3 py-2 font-mono text-[10px] uppercase tracking-[0.12em] text-muted">Evidence</th>
-                  <th className="px-3 py-2 font-mono text-[10px] uppercase tracking-[0.12em] text-muted">Classification</th>
-                  <SortHeader label="Updated" sortKey="updatedAt" current={sort} direction={direction} onSort={changeSort} />
-                  <th className="w-8 px-3 py-2" />
+                  <SortHeader label="Completeness" sortKey="completeness" current={sort} direction={direction} onSort={changeSort} align="right" />
+                  <SortHeader label="Issues" sortKey="openIssues" current={sort} direction={direction} onSort={changeSort} align="right" className="pr-4 sm:pr-6" />
                 </tr>
               </thead>
-              <tbody className="divide-y divide-line">
+              <tbody className="divide-y divide-line-subtle">
                 {items.map((product) => {
                   const isSelected = selected.has(product.id);
+                  const rowHeight = density === 'compact' ? 'h-9' : 'h-11';
                   return (
-                    <tr key={product.id} className={cn('group transition-colors hover:bg-paper/60', isSelected && 'bg-accent-soft/40')}>
-                      <td className="px-3 py-2.5">
+                    <tr
+                      key={product.id}
+                      onClick={(event) => {
+                        const target = event.target as HTMLElement;
+                        if (target.closest('input, a, button')) return;
+                        navigate(`${base}/products/${product.id}`);
+                      }}
+                      className={cn(
+                        'group cursor-pointer transition-colors hover:bg-subtle',
+                        rowHeight,
+                        isSelected && 'bg-accent-soft/60',
+                      )}
+                    >
+                      <td className="pl-4 pr-2 sm:pl-6">
                         <input
                           type="checkbox"
                           checked={isSelected}
                           onChange={() => toggleOne(product.id)}
                           aria-label={`Select ${product.sku}`}
-                          className="h-3.5 w-3.5 rounded-sm border-line-strong"
+                          className="h-3.5 w-3.5 rounded border-line-strong"
                         />
                       </td>
-                      <td className="whitespace-nowrap px-3 py-2.5">
-                        <Link to={`${base}/products/${product.id}`} className="font-mono text-2xs text-ink-soft hover:text-accent">
+                      <td className="whitespace-nowrap px-3">
+                        <Link to={`${base}/products/${product.id}`} className="font-mono text-[12.5px] text-[#374151] hover:text-accent">
                           {product.sku}
                         </Link>
                       </td>
-                      <td className="max-w-[280px] px-3 py-2.5">
-                        <Link to={`${base}/products/${product.id}`} className="block truncate text-[13px] font-medium text-ink hover:text-accent">
+                      <td className="max-w-[320px] px-3">
+                        <Link
+                          to={`${base}/products/${product.id}`}
+                          title={product.name}
+                          className="block truncate text-[13px] font-medium text-ink hover:text-accent"
+                        >
                           {product.name}
                         </Link>
-                        <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] text-muted">
-                          <Badge tone={getNameResolutionMeta(product.nameResolutionStatus).tone} className="px-1 py-0 text-[10px] leading-3.5">
-                            {getNameResolutionMeta(product.nameResolutionStatus).compactLabel}
-                          </Badge>
-                          {product.productFamily && (
-                            <span className="truncate max-w-[140px]" title={`Family: ${product.productFamily}`}>
-                              Family: {product.productFamily}
-                            </span>
-                          )}
-                          <span>{product.attributeCount} attributes</span>
-                          {product.criticalIssues > 0 && (
-                            <>
-                              <span>·</span>
-                              <span className="text-danger">{product.criticalIssues} critical</span>
-                            </>
-                          )}
-                        </div>
                       </td>
-                      <td className="px-3 py-2.5 text-2xs text-muted">{product.category ?? '—'}</td>
-                      <td className="whitespace-nowrap px-3 py-2.5">
+                      <td className="max-w-[160px] whitespace-nowrap px-3 text-[13px] text-ink-soft">
+                        <span className="block truncate" title={product.productFamily ?? undefined}>
+                          {product.productFamily ?? '—'}
+                        </span>
+                      </td>
+                      <td className="max-w-[200px] whitespace-nowrap px-3 text-[13px] text-ink-soft">
+                        <span className="block truncate" title={product.categoryPath ?? product.category ?? undefined}>
+                          {product.category ?? '—'}
+                        </span>
+                      </td>
+                      <td className="whitespace-nowrap px-3">
                         <StatusPill status={product.status} />
                       </td>
-                      <td className="px-3 py-2.5">
-                        <div className="flex items-center gap-2">
-                          <div className="h-1 w-14 overflow-hidden rounded-full bg-ink/[0.07]">
+                      <td className="whitespace-nowrap px-3 text-right">
+                        <div className="inline-flex items-center justify-end gap-2">
+                          <span className="text-[13px] font-medium text-ink-soft tabular-nums">{product.completeness}%</span>
+                          <div className="h-1 w-12 overflow-hidden rounded-full bg-line">
                             <div
-                              className={cn('h-full rounded-full', product.completeness >= 80 ? 'bg-signal' : product.completeness >= 50 ? 'bg-accent' : 'bg-danger')}
+                              className={cn('h-full rounded-full', product.completeness >= 90 ? 'bg-signal' : 'bg-accent')}
                               style={{ width: `${product.completeness}%` }}
                             />
                           </div>
-                          <span className="font-mono text-[10px] text-ink-soft">{product.completeness}%</span>
                         </div>
                       </td>
-                      <td className="px-3 py-2.5">
+                      <td className="whitespace-nowrap pl-3 pr-4 text-right text-[13px] tabular-nums sm:pr-6">
                         {product.openIssues === 0 ? (
-                          <span className="font-mono text-2xs text-signal">0</span>
+                          <span className="text-muted">—</span>
                         ) : (
-                          <span className={cn('font-mono text-2xs', product.criticalIssues > 0 ? 'text-danger' : 'text-warn')}>
-                            {product.openIssues}
+                          <span className={cn('font-medium', product.criticalIssues > 0 ? 'text-danger' : 'text-warn')}>
+                            {product.criticalIssues > 0 ? `${product.criticalIssues} critical` : `${product.openIssues} review`}
                           </span>
                         )}
-                      </td>
-                      <td className="px-3 py-2.5">
-                        <div className="flex flex-wrap items-center gap-1">
-                          {product.evidence.conflict > 0 && <Badge tone="danger">{product.evidence.conflict} conflict</Badge>}
-                          {product.evidence.unverified > 0 && <Badge tone="warning">{product.evidence.unverified} review</Badge>}
-                          {product.evidence.conflict === 0 && product.evidence.unverified === 0 && product.evidence.verified > 0 && (
-                            <Badge tone="info">{product.evidence.verified} verified</Badge>
-                          )}
-                          {product.evidence.missing > 0 && <Badge tone="warning">{product.evidence.missing} missing</Badge>}
-                          {product.evidence.potentialDuplicate && <Badge tone="warning">duplicate?</Badge>}
-                          {product.evidence.extractionMethods.includes('ai') && <Badge tone="accent">AI</Badge>}
-                        </div>
-                      </td>
-                      <td className="px-3 py-2.5">
-                        {product.classificationCode ? (
-                          <span className="flex items-center gap-1.5">
-                            <Tags className="h-3 w-3 text-muted" />
-                            <span className="font-mono text-2xs text-ink-soft">{product.classificationCode}</span>
-                            <Badge tone={product.classificationStatus === 'approved' ? 'success' : 'accent'}>{product.classificationStatus}</Badge>
-                          </span>
-                        ) : (
-                          <span className="text-2xs text-muted">Unclassified</span>
-                        )}
-                      </td>
-                      <td className="whitespace-nowrap px-3 py-2.5 font-mono text-[10px] text-muted">{formatRelative(product.updatedAt)}</td>
-                      <td className="px-3 py-2.5">
-                        <Link to={`${base}/products/${product.id}`} aria-label={`Open ${product.sku}`}>
-                          <ChevronRight className="h-3.5 w-3.5 text-line-strong group-hover:text-accent" />
-                        </Link>
                       </td>
                     </tr>
                   );
@@ -602,17 +632,19 @@ export default function ProductsPage() {
         )}
 
         {items.length > 0 && (
-          <Pagination
-            page={page}
-            pageSize={data?.pageSize ?? PAGE_SIZE}
-            total={data?.total ?? 0}
-            onPage={(next) => {
-              updateParam('page', String(next));
-              setSelected(new Set());
-            }}
-          />
+          <div className="border-t border-line px-2 sm:px-4">
+            <Pagination
+              page={page}
+              pageSize={data?.pageSize ?? PAGE_SIZE}
+              total={data?.total ?? 0}
+              onPage={(next) => {
+                updateParam('page', String(next));
+                setSelected(new Set());
+              }}
+            />
+          </div>
         )}
-      </Card>
+      </div>
 
       <Modal
         open={bulkValueOpen}
@@ -715,26 +747,31 @@ function SortHeader({
   current,
   direction,
   onSort,
+  align = 'left',
+  className,
 }: {
   label: string;
   sortKey: SortKey;
   current: SortKey;
   direction: 'asc' | 'desc';
   onSort: (key: SortKey) => void;
+  align?: 'left' | 'right';
+  className?: string;
 }) {
   const active = current === sortKey;
-  const Icon = !active ? ArrowUpDown : direction === 'asc' ? ArrowUp : ArrowDown;
+  const Icon = !active ? ArrowUp : direction === 'asc' ? ArrowUp : ArrowDown;
   return (
-    <th className="px-3 py-2">
+    <th className={cn('px-3 py-2', align === 'right' && 'text-right', className)}>
       <button
         onClick={() => onSort(sortKey)}
         className={cn(
-          'flex items-center gap-1 font-mono text-[10px] uppercase tracking-[0.12em] transition-colors',
-          active ? 'text-ink' : 'text-muted hover:text-ink-soft',
+          'group/sort inline-flex items-center gap-1 text-xs font-medium transition-colors',
+          align === 'right' && 'flex-row-reverse',
+          active ? 'text-ink' : 'text-muted hover:text-ink',
         )}
       >
         {label}
-        <Icon className={cn('h-3 w-3', active ? 'text-accent' : 'text-line-strong')} />
+        <Icon className={cn('h-3 w-3 transition-opacity', active ? 'text-accent opacity-100' : 'text-muted opacity-0 group-hover/sort:opacity-70')} />
       </button>
     </th>
   );

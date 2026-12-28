@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CheckCircle2, ChevronRight, Info, RefreshCw, Search, Tags, TriangleAlert } from 'lucide-react';
+import { ChevronRight, Info, RefreshCw, Search, Tags, TriangleAlert } from 'lucide-react';
 import type { CatalogueProject, ClassificationMapping } from '@catalogos/shared';
 import { api } from '@/lib/api';
 import { cn, titleCase } from '@/lib/format';
@@ -12,7 +12,6 @@ import {
   Button,
   Callout,
   Card,
-  CardHeader,
   EmptyState,
   Input,
   Modal,
@@ -172,50 +171,24 @@ export default function ClassificationPage() {
         ]}
       />
 
-      <div className="mt-3 grid gap-3 lg:grid-cols-[1.6fr_1fr]">
-        <Card>
-          <CardHeader title="Classification readiness" />
-          <div className="px-4 py-5">
-            <div className="flex items-end justify-between gap-4">
-              <div>
-                <div className="flex items-baseline gap-1">
-                  <span className="text-[42px] font-semibold leading-none tracking-[-0.04em]">{coverage}</span>
-                  <span className="font-mono text-sm text-muted">%</span>
-                </div>
-                <div className="mt-1.5 text-2xs text-muted">
-                  {approved} of {total} products approved
-                </div>
-              </div>
-              <div className="flex gap-4 text-right">
-                <div>
-                  <div className="label-mono">Suggested</div>
-                  <div className="font-mono text-sm text-accent">{suggested}</div>
-                </div>
-                <div>
-                  <div className="label-mono">Missing</div>
-                  <div className="font-mono text-sm text-warn">{missing}</div>
-                </div>
-              </div>
-            </div>
-            <Progress value={coverage} tone={coverage >= 80 ? 'success' : 'accent'} className="mt-4" />
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-4 rounded-md border border-line bg-surface px-4 py-2.5">
+        <div className="flex min-w-[200px] flex-1 items-center gap-3">
+          <span className="text-xs font-medium text-muted">Approved coverage</span>
+          <div className="w-36">
+            <Progress value={coverage} tone={coverage >= 80 ? 'success' : 'accent'} />
           </div>
-        </Card>
-
-        <Card>
-          <CardHeader monoLabel="Gap analysis" title="Most frequent missing ETIM features" />
-          {(summary?.gaps ?? []).length === 0 ? (
-            <EmptyState icon={<CheckCircle2 className="h-5 w-5" />} title="No feature gaps" description="Every suggested class has values for its required features." />
-          ) : (
-            <ul className="divide-y divide-line">
-              {summary!.gaps.slice(0, 6).map((gap) => (
-                <li key={gap.etim_feature} className="flex items-center justify-between gap-3 px-4 py-2.5">
-                  <span className="min-w-0 truncate text-[13px] text-ink-soft">{gap.etim_feature}</span>
-                  <span className="shrink-0 font-mono text-2xs text-warn">{gap.n} products</span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </Card>
+          <span className="text-xs font-semibold text-ink tabular-nums">{coverage}%</span>
+        </div>
+        {(summary?.gaps ?? []).length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted">
+            <span>Top gaps:</span>
+            {summary!.gaps.slice(0, 3).map((gap) => (
+              <span key={gap.etim_feature} className="rounded border border-line bg-subtle px-1.5 py-0.5 text-xs text-ink-soft">
+                {gap.etim_feature} <span className="text-warn tabular-nums">({gap.n})</span>
+              </span>
+            ))}
+          </div>
+        )}
       </div>
 
       <Card className="mt-3">

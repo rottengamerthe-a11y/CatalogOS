@@ -21,19 +21,19 @@ type ButtonSize = 'sm' | 'md' | 'lg' | 'icon';
 
 const buttonVariants: Record<ButtonVariant, string> = {
   primary:
-    'bg-accent text-white border border-accent hover:bg-accent-dark hover:border-accent-dark shadow-card disabled:bg-accent/50 disabled:border-accent/40',
+    'bg-accent text-white border border-accent hover:bg-accent-dark hover:border-accent-dark disabled:bg-accent/50 disabled:border-accent/40',
   secondary:
-    'bg-surface text-ink border border-line-strong hover:border-ink/40 hover:bg-paper disabled:text-muted disabled:bg-paper',
-  ghost: 'bg-transparent text-ink-soft border border-transparent hover:bg-ink/[0.05] hover:text-ink',
+    'bg-surface text-ink border border-line hover:border-line-strong hover:bg-hover disabled:text-muted disabled:bg-subtle',
+  ghost: 'bg-transparent text-ink-soft border border-transparent hover:bg-hover hover:text-ink',
   danger: 'bg-danger text-white border border-danger hover:bg-danger/90 disabled:bg-danger/50',
-  dark: 'bg-ink text-paper border border-ink hover:bg-ink-soft disabled:bg-ink/50',
+  dark: 'bg-accent text-white border border-accent hover:bg-accent-dark hover:border-accent-dark disabled:bg-accent/50',
   link: 'bg-transparent text-accent border border-transparent hover:underline p-0 h-auto',
 };
 
 const buttonSizes: Record<ButtonSize, string> = {
-  sm: 'h-8 px-3 text-[13px] gap-1.5',
-  md: 'h-9 px-3.5 text-sm gap-2',
-  lg: 'h-11 px-5 text-sm gap-2',
+  sm: 'h-8 px-2.5 text-[13px] gap-1.5',
+  md: 'h-8 px-3 text-[13px] gap-1.5',
+  lg: 'h-9 px-4 text-[13px] gap-2',
   icon: 'h-8 w-8 p-0 justify-center',
 };
 
@@ -53,7 +53,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       ref={ref}
       disabled={disabled || loading}
       className={cn(
-        'inline-flex select-none items-center justify-center rounded-sm font-medium transition-colors duration-150 disabled:cursor-not-allowed',
+        'inline-flex select-none items-center justify-center rounded-md font-medium transition-colors duration-150 disabled:cursor-not-allowed',
         variant !== 'link' && 'whitespace-nowrap',
         buttonVariants[variant],
         buttonSizes[size],
@@ -204,10 +204,22 @@ export function StatusPill({ status, className }: { status: string; className?: 
       : status === 'in_progress'
         ? 'In progress'
         : status.charAt(0).toUpperCase() + status.slice(1).replace(/_/g, ' ');
+  const tone = statusTone(status);
+  const dotColor =
+    tone === 'success'
+      ? 'bg-signal'
+      : tone === 'danger'
+        ? 'bg-danger'
+        : tone === 'warning'
+          ? 'bg-warn'
+          : tone === 'accent'
+            ? 'bg-accent'
+            : 'bg-muted';
   return (
-    <Badge tone={statusTone(status)} dot className={className}>
-      {label}
-    </Badge>
+    <span className={cn('inline-flex items-center gap-1.5 whitespace-nowrap text-[13px] text-[#374151]', className)}>
+      <span className={cn('h-1.5 w-1.5 shrink-0 rounded-full', dotColor)} />
+      <span>{label}</span>
+    </span>
   );
 }
 
@@ -447,21 +459,21 @@ export function Tabs<T extends string>({
   className?: string;
 }) {
   return (
-    <div className={cn('flex gap-0.5 overflow-x-auto overflow-y-hidden border-b border-line', className)}>
+    <div className={cn('flex h-10 gap-1 overflow-x-auto overflow-y-hidden border-b border-line', className)}>
       {tabs.map((tab) => (
         <button
           key={tab.value}
           onClick={() => onChange(tab.value)}
           className={cn(
-            'relative flex items-center gap-2 whitespace-nowrap border-b-2 px-3 py-2 text-[13px] font-medium transition-colors',
+            'relative flex items-center gap-1.5 whitespace-nowrap border-b-2 px-3 text-[13px] font-medium transition-colors',
             value === tab.value
               ? 'border-accent text-ink'
-              : 'border-transparent text-muted hover:border-line-strong hover:text-ink',
+              : 'border-transparent text-muted hover:text-ink',
           )}
         >
           {tab.label}
           {tab.count !== undefined && (
-            <span className={cn('rounded-sm px-1 py-0.5 font-mono text-2xs', value === tab.value ? 'bg-accent-soft text-accent-dark' : 'bg-ink/5 text-muted')}>
+            <span className={cn('text-xs tabular-nums', value === tab.value ? 'text-accent' : 'text-muted')}>
               {tab.count}
             </span>
           )}
@@ -506,7 +518,6 @@ export function Pagination({
 }
 
 export function PageHeader({
-  eyebrow,
   title,
   description,
   actions,
@@ -519,12 +530,13 @@ export function PageHeader({
   meta?: ReactNode;
 }) {
   return (
-    <div className="mb-5 flex flex-wrap items-end justify-between gap-4 border-b border-line pb-4">
+    <div className="mb-4 flex min-h-[52px] flex-wrap items-center justify-between gap-4 border-b border-line pb-3.5">
       <div className="min-w-0">
-        {eyebrow && <div className="mb-1.5 text-xs font-medium text-muted">{eyebrow}</div>}
-        <h1 className="text-[22px] font-semibold leading-tight tracking-[-0.025em] text-ink">{title}</h1>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <h1 className="text-[18px] font-semibold leading-tight tracking-[-0.02em] text-ink">{title}</h1>
+          {meta && <div className="flex flex-wrap items-center gap-2">{meta}</div>}
+        </div>
         {description && <p className="mt-1 max-w-2xl text-[13px] leading-5 text-muted">{description}</p>}
-        {meta && <div className="mt-2.5 flex flex-wrap items-center gap-2">{meta}</div>}
       </div>
       {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
     </div>

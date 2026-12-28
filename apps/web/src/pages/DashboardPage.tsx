@@ -3,7 +3,6 @@ import { useQuery } from '@tanstack/react-query';
 import {
   AlertTriangle,
   ArrowRight,
-  CheckCircle2,
   ClipboardCheck,
   FileDown,
   FileSpreadsheet,
@@ -122,8 +121,8 @@ export default function DashboardPage() {
                 tone: critical > 0 ? 'danger' : 'success',
               },
               {
-                label: 'Classification',
-                value: data.classificationComplete,
+                label: 'ETIM approved',
+                value: `${data.classificationComplete} / ${data.totalProducts}`,
                 sublabel: `${data.classificationSuggested} suggested · ${unclassified} unclassified`,
                 to: `${base}/classification`,
                 tone: 'success',
@@ -131,67 +130,10 @@ export default function DashboardPage() {
             ]}
           />
 
-          <div className="mt-3 grid gap-3 lg:grid-cols-[1.55fr_1fr]">
+          <div className="mt-4 grid gap-4 lg:grid-cols-[1.5fr_1fr]">
             <Card>
-              <CardHeader
-                title="Data completeness"
-                actions={<Link to={`${base}/products`} className="text-xs font-medium text-accent hover:underline">Open product table</Link>}
-              />
-              <div className="grid gap-5 px-4 py-4 sm:grid-cols-[190px_1fr] sm:items-center">
-                <div>
-                  <div className="flex items-baseline gap-1">
-                    <span className="text-[42px] font-semibold leading-none tracking-[-0.03em] tabular-nums">{data.completeness}</span>
-                    <span className="font-mono text-sm text-muted">%</span>
-                  </div>
-                  <div className="mt-1.5 text-xs text-muted tabular-nums">average across {data.totalProducts} products</div>
-                  <Progress value={data.completeness} className="mt-3" />
-                  <div className="mt-3 flex items-center gap-1.5 text-xs text-muted tabular-nums">
-                    <CheckCircle2 className="h-3.5 w-3.5 text-signal" />
-                    {data.validationPassRate}% pass validation
-                  </div>
-                </div>
-
-                <div className="space-y-3">
-                  <div className="flex h-2 w-full overflow-hidden rounded-full bg-ink/[0.06]">
-                    {[
-                      { key: 'approved', color: 'bg-signal', label: 'Approved' },
-                      { key: 'extracted', color: 'bg-info', label: 'Extracted' },
-                      { key: 'needs_review', color: 'bg-accent', label: 'Needs review' },
-                      { key: 'rejected', color: 'bg-line-strong', label: 'Rejected' },
-                    ].map((segment) => {
-                      const count = breakdown?.[segment.key as keyof typeof breakdown] ?? 0;
-                      const width = percent(count, data.totalProducts);
-                      if (!count) return null;
-                      return <div key={segment.key} className={cn('h-full', segment.color)} style={{ width: `${width}%` }} title={`${segment.label}: ${count}`} />;
-                    })}
-                  </div>
-                  <div className="grid grid-cols-2 gap-x-4 gap-y-2">
-                    {[
-                      { key: 'approved', color: 'bg-signal', label: 'Approved' },
-                      { key: 'extracted', color: 'bg-info', label: 'Extracted' },
-                      { key: 'needs_review', color: 'bg-accent', label: 'Needs review' },
-                      { key: 'rejected', color: 'bg-line-strong', label: 'Rejected' },
-                    ].map((segment) => (
-                      <div key={segment.key} className="flex items-center justify-between border-b border-line/70 pb-1.5 text-xs last:border-0">
-                        <span className="flex items-center gap-1.5 text-muted">
-                          <span className={cn('h-1.5 w-1.5 rounded-full', segment.color)} />
-                          {segment.label}
-                        </span>
-                        <span className="font-mono text-ink-soft tabular-nums">{breakdown?.[segment.key as keyof typeof breakdown] ?? 0}</span>
-                      </div>
-                    ))}
-                  </div>
-                  <div className="flex items-center justify-between border-t border-line pt-2.5 text-xs text-muted">
-                    <span>Average extraction confidence</span>
-                    <span className="font-mono text-ink-soft tabular-nums">{data.averageConfidence}%</span>
-                  </div>
-                </div>
-              </div>
-            </Card>
-
-            <Card>
-              <CardHeader title="Attention required" />
-              <div className="divide-y divide-line">
+              <CardHeader title="Action queue" />
+              <div className="divide-y divide-line-subtle">
                 <ActionRow
                   to={`${base}/validation?severity=critical`}
                   icon={<AlertTriangle className="h-4 w-4" />}
@@ -224,6 +166,56 @@ export default function DashboardPage() {
                   detail="Excel, CSV, or JSON with pre-export validation."
                   count={data.approvedProducts}
                 />
+              </div>
+            </Card>
+
+            <Card>
+              <CardHeader
+                title="Catalog readiness"
+                actions={<Link to={`${base}/products`} className="text-xs font-medium text-accent hover:underline">Open products</Link>}
+              />
+              <div className="space-y-4 px-4 py-4">
+                <div>
+                  <div className="flex items-baseline justify-between">
+                    <span className="text-2xl font-semibold leading-none tracking-[-0.02em] tabular-nums">{data.completeness}%</span>
+                    <span className="text-xs text-muted tabular-nums">{data.validationPassRate}% pass validation</span>
+                  </div>
+                  <Progress value={data.completeness} className="mt-2.5" />
+                </div>
+
+                <div className="flex h-2 w-full overflow-hidden rounded-full bg-line-subtle">
+                  {[
+                    { key: 'approved', color: 'bg-signal', label: 'Approved' },
+                    { key: 'extracted', color: 'bg-info', label: 'Extracted' },
+                    { key: 'needs_review', color: 'bg-accent', label: 'Needs review' },
+                    { key: 'rejected', color: 'bg-line-strong', label: 'Rejected' },
+                  ].map((segment) => {
+                    const count = breakdown?.[segment.key as keyof typeof breakdown] ?? 0;
+                    const width = percent(count, data.totalProducts);
+                    if (!count) return null;
+                    return <div key={segment.key} className={cn('h-full', segment.color)} style={{ width: `${width}%` }} title={`${segment.label}: ${count}`} />;
+                  })}
+                </div>
+                <div className="grid grid-cols-2 gap-x-4 gap-y-1.5">
+                  {[
+                    { key: 'approved', color: 'bg-signal', label: 'Approved' },
+                    { key: 'extracted', color: 'bg-info', label: 'Extracted' },
+                    { key: 'needs_review', color: 'bg-accent', label: 'Needs review' },
+                    { key: 'rejected', color: 'bg-line-strong', label: 'Rejected' },
+                  ].map((segment) => (
+                    <div key={segment.key} className="flex items-center justify-between text-xs">
+                      <span className="flex items-center gap-1.5 text-muted">
+                        <span className={cn('h-1.5 w-1.5 rounded-full', segment.color)} />
+                        {segment.label}
+                      </span>
+                      <span className="font-medium text-ink tabular-nums">{breakdown?.[segment.key as keyof typeof breakdown] ?? 0}</span>
+                    </div>
+                  ))}
+                </div>
+                <div className="flex items-center justify-between border-t border-line-subtle pt-2.5 text-xs text-muted">
+                  <span>Average extraction confidence</span>
+                  <span className="font-medium text-ink tabular-nums">{data.averageConfidence}%</span>
+                </div>
               </div>
             </Card>
           </div>
