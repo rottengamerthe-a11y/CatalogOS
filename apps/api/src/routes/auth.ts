@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import type { Role } from '@catalogos/shared';
 import {
@@ -46,6 +47,38 @@ const CREDENTIAL_CHANGED = 'ACCEPTANCE_CREDENTIAL_CHANGED';
  */
 const acceptancePerIp = new FixedWindowRateLimiter(env.nodeEnv === 'test' ? 10_000 : 30, 60_000);
 const acceptancePerToken = new FixedWindowRateLimiter(5, 60_000);
+
+const DEFAULT_LOGIN_PER_IP = env.nodeEnv === 'test' ? 10_000 : 10;
+const DEFAULT_LOGIN_PER_ACCOUNT_IP = env.nodeEnv === 'test' ? 10_000 : 5;
+const DEFAULT_REGISTER_PER_IP = env.nodeEnv === 'test' ? 10_000 : 5;
+
+let loginPerIp = new FixedWindowRateLimiter(DEFAULT_LOGIN_PER_IP, 60_000);
+let loginPerAccountIp = new FixedWindowRateLimiter(DEFAULT_LOGIN_PER_ACCOUNT_IP, 60_000);
+let registerPerIp = new FixedWindowRateLimiter(DEFAULT_REGISTER_PER_IP, 60_000);
+
+export function configureAuthRateLimitersForTest(limits?: {
+  loginPerIp?: number;
+  loginPerAccountIp?: number;
+  registerPerIp?: number;
+  windowMs?: number;
+}): void {
+  const windowMs = limits?.windowMs ?? 60_000;
+  loginPerIp = new FixedWindowRateLimiter(limits?.loginPerIp ?? DEFAULT_LOGIN_PER_IP, windowMs);
+  loginPerAccountIp = new FixedWindowRateLimiter(limits?.loginPerAccountIp ?? DEFAULT_LOGIN_PER_ACCOUNT_IP, windowMs);
+  registerPerIp = new FixedWindowRateLimiter(limits?.registerPerIp ?? DEFAULT_REGISTER_PER_IP, windowMs);
+}
+
+function enforceFixedLimit(reply: FastifyReply, limiter: FixedWindowRateLimiter, key: string): void {
+  const decision = limiter.consume(key);
+  if (!decision.allowed) {
+    reply.header('Retry-After', String(decision.retryAfterSeconds));
+    throw tooManyRequests();
+  }
+}
+
+function hashAccountIpKey(email: string, ip: string): string {
+  return createHash('sha256').update(`${email.trim().toLowerCase()}|${ip}`).digest('hex');
+}
 
 function invalidInvite() {
   return badRequest(INVALID_INVITE);
@@ -107,54 +140,81 @@ async function assertSeatAvailable(tx: Db, organizationId: string, invitationId:
 }
 
 export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
-  app.post('/api/auth/register', async (request, reply) => {
-    const input = registerSchema.parse(request.body);
-    const db = await getDb();
-    const existing = await db.one('select id from users where lower(email) = lower($1)', [input.email]);
-    if (existing) throw conflict('An account with this email already exists. Sign in instead.');
+  app.post(
+    '/api/auth/register',
+    {
+      config: {
+        rateLimit: {
+          max: env.nodeEnv === 'test' ? 10_000 : 5,
+          timeWindow: '1 minute',
+          keyGenerator: (request) => request.ip,
+        },
+      },
+    },
+    async (request, reply) => {
+      enforceFixedLimit(reply, registerPerIp, request.ip);
+      const input = registerSchema.parse(request.body);
+      const db = await getDb();
+      const existing = await db.one('select id from users where lower(email) = lower($1)', [input.email]);
+      if (existing) throw conflict('An account with this email already exists. Sign in instead.');
 
-    const passwordHash = await hashPassword(input.password);
-    const created = await createWorkspace({
-      email: input.email.toLowerCase(),
-      fullName: input.fullName,
-      passwordHash,
-      organizationName: input.organizationName,
-      industry: input.industry ?? 'Electrical components',
-      country: input.country ?? null,
-    });
+      const passwordHash = await hashPassword(input.password);
+      const created = await createWorkspace({
+        email: input.email.toLowerCase(),
+        fullName: input.fullName,
+        passwordHash,
+        organizationName: input.organizationName,
+        industry: input.industry ?? 'Electrical components',
+        country: input.country ?? null,
+      });
 
-    await recordAudit(request, {
-      organizationId: created.organization.id,
-      actorId: created.user.id,
-      action: 'organization.created',
-      entityType: 'organization',
-      entityId: created.organization.id,
-      metadata: { name: input.organizationName },
-    });
+      await recordAudit(request, {
+        organizationId: created.organization.id,
+        actorId: created.user.id,
+        action: 'organization.created',
+        entityType: 'organization',
+        entityId: created.organization.id,
+        metadata: { name: input.organizationName },
+      });
 
-    return reply.code(201).send(created.session);
-  });
+      return reply.code(201).send(created.session);
+    },
+  );
 
-  app.post('/api/auth/login', async (request) => {
-    const input = loginSchema.parse(request.body);
-    const db = await getDb();
-    const user = await db.one<{ id: string; password_hash: string | null; email: string }>(
-      'select id, password_hash, email from users where lower(email) = lower($1)',
-      [input.email],
-    );
-    if (!user || !(await verifyPassword(input.password, user.password_hash))) {
-      throw unauthorized('Incorrect email or password');
-    }
-    const member = await db.one<{ organization_id: string; role: string }>(
-      `select organization_id, role from organization_members where user_id = $1
-        order by case role when 'owner' then 0 when 'admin' then 1 else 2 end, created_at limit 1`,
-      [user.id],
-    );
-    if (!member) throw unauthorized('This account is not linked to an organization yet.');
+  app.post(
+    '/api/auth/login',
+    {
+      config: {
+        rateLimit: {
+          max: env.nodeEnv === 'test' ? 10_000 : 10,
+          timeWindow: '1 minute',
+          keyGenerator: (request) => request.ip,
+        },
+      },
+    },
+    async (request, reply) => {
+      enforceFixedLimit(reply, loginPerIp, request.ip);
+      const input = loginSchema.parse(request.body);
+      enforceFixedLimit(reply, loginPerAccountIp, hashAccountIpKey(input.email, request.ip));
+      const db = await getDb();
+      const user = await db.one<{ id: string; password_hash: string | null; email: string }>(
+        'select id, password_hash, email from users where lower(email) = lower($1)',
+        [input.email],
+      );
+      if (!user || !(await verifyPassword(input.password, user.password_hash))) {
+        throw unauthorized('Incorrect email or password');
+      }
+      const member = await db.one<{ organization_id: string; role: string }>(
+        `select organization_id, role from organization_members where user_id = $1
+          order by case role when 'owner' then 0 when 'admin' then 1 else 2 end, created_at limit 1`,
+        [user.id],
+      );
+      if (!member) throw unauthorized('This account is not linked to an organization yet.');
 
-    const session = await getSession(user.id, member.organization_id);
-    return session;
-  });
+      const session = await getSession(user.id, member.organization_id);
+      return session;
+    },
+  );
 
   app.get('/api/auth/me', async (request) => {
     const auth = requireAuth(request.auth);

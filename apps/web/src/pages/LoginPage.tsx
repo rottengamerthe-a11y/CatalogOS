@@ -1,3 +1,4 @@
+/// <reference types="vite/client" />
 import { useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { ArrowRight, AlertTriangle } from 'lucide-react';
@@ -6,10 +7,12 @@ import { Button, Field, Input } from '@/components/ui';
 import { useAuth } from '@/lib/auth';
 import { toast } from '@/lib/toast';
 
-const DEMO_ACCOUNTS = [
-  { label: 'Manufacturer workspace', email: 'demo@nordkraft.de', password: 'demo1234', detail: 'Nordkraft Elektro · owner' },
-  { label: 'Onboarding specialist', email: 'operator@catalogos.io', password: 'operator1234', detail: 'Internal operator · 2 customers' },
-];
+const DEMO_ACCOUNTS = import.meta.env.DEV
+  ? [
+      { label: 'Manufacturer workspace', email: 'demo@nordkraft.de', password: 'demo1234', detail: 'Nordkraft Elektro · owner' },
+      { label: 'Onboarding specialist', email: 'operator@catalogos.io', password: 'operator1234', detail: 'Internal operator · 2 customers' },
+    ]
+  : [];
 
 export default function LoginPage() {
   const { login } = useAuth();
@@ -85,29 +88,31 @@ export default function LoginPage() {
         </Button>
       </form>
 
-      <div className="mt-7">
-        <div className="label-mono mb-2">Pilot demo accounts</div>
-        <div className="space-y-1.5">
-          {DEMO_ACCOUNTS.map((account) => (
-            <button
-              key={account.email}
-              type="button"
-              onClick={() => {
-                setEmail(account.email);
-                setPassword(account.password);
-                setError(null);
-              }}
-              className="flex w-full items-center justify-between gap-3 rounded-sm border border-line bg-surface px-3 py-2 text-left transition-colors hover:border-line-strong hover:bg-paper"
-            >
-              <div>
-                <div className="text-[12px] font-medium text-ink">{account.label}</div>
-                <div className="font-mono text-[10px] text-muted">{account.email}</div>
-              </div>
-              <span className="font-mono text-[10px] text-muted">{account.detail}</span>
-            </button>
-          ))}
+      {import.meta.env.DEV && DEMO_ACCOUNTS.length > 0 && (
+        <div className="mt-7">
+          <div className="label-mono mb-2">Pilot demo accounts</div>
+          <div className="space-y-1.5">
+            {DEMO_ACCOUNTS.map((account) => (
+              <button
+                key={account.email}
+                type="button"
+                onClick={() => {
+                  setEmail(account.email);
+                  setPassword(account.password);
+                  setError(null);
+                }}
+                className="flex w-full items-center justify-between gap-3 rounded-sm border border-line bg-surface px-3 py-2 text-left transition-colors hover:border-line-strong hover:bg-paper"
+              >
+                <div>
+                  <div className="text-[12px] font-medium text-ink">{account.label}</div>
+                  <div className="font-mono text-[10px] text-muted">{account.email}</div>
+                </div>
+                <span className="font-mono text-[10px] text-muted">{account.detail}</span>
+              </button>
+            ))}
+          </div>
         </div>
-      </div>
+      )}
     </AuthShell>
   );
 }

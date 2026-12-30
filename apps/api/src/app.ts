@@ -1,5 +1,6 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import cors from '@fastify/cors';
+import helmet from '@fastify/helmet';
 import multipart from '@fastify/multipart';
 import rateLimit from '@fastify/rate-limit';
 import { ZodError } from 'zod';
@@ -74,6 +75,14 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   });
 
   await app.register(cors, { origin: env.webOrigin, credentials: true });
+  await app.register(helmet, {
+    contentSecurityPolicy: false,
+    crossOriginResourcePolicy: { policy: 'same-origin' },
+    hsts:
+      (env.nodeEnv === 'production' || env.nodeEnv === 'staging') && env.webOrigin.startsWith('https://')
+        ? { maxAge: 15_552_000, includeSubDomains: true }
+        : false,
+  });
   await app.register(rateLimit, {
     max: env.rateLimitPerMinute,
     timeWindow: '1 minute',

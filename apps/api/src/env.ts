@@ -62,6 +62,7 @@ export const env = {
   supabaseServiceKey: process.env.SUPABASE_SERVICE_ROLE_KEY ?? null,
   storageDriver: (process.env.STORAGE_DRIVER ?? 'local') as 'local' | 'supabase',
   storageBucket: process.env.SUPABASE_STORAGE_BUCKET ?? 'catalogue-files',
+  storageTimeoutMs: int(process.env.STORAGE_TIMEOUT_MS, 15_000, 1_000, 120_000),
   maxUploadMb: num(process.env.MAX_UPLOAD_MB, 50),
   // Phase 3A accepts manufacturer documents only. ZIP archives are no longer
   // treated as a document format.

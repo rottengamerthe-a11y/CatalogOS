@@ -106,41 +106,160 @@ export class SupabaseStorage implements StorageDriver {
   private readonly baseUrl: string;
   private readonly bucket: string;
   private readonly key: string;
-  constructor() {
+  private readonly timeoutMs: number;
+  constructor(timeoutMs = env.storageTimeoutMs) {
     if (!env.supabaseUrl || !env.supabaseServiceKey) {
       throw new HttpError(500, 'Supabase storage requires SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY');
     }
     this.baseUrl = `${env.supabaseUrl}/storage/v1`;
     this.bucket = env.storageBucket;
     this.key = env.supabaseServiceKey;
+    this.timeoutMs = timeoutMs;
   }
   private headers(extra: Record<string, string> = {}) {
     return { Authorization: `Bearer ${this.key}`, apikey: this.key, ...extra };
   }
+  private mapTransportError(err: unknown, operation: string): HttpError {
+    if (err instanceof HttpError) return err;
+    const name = err instanceof Error ? err.name : '';
+    if (name === 'TimeoutError' || name === 'AbortError') {
+      return new HttpError(504, `Storage ${operation} timed out`);
+    }
+    return new HttpError(502, `Storage ${operation} failed: upstream unreachable`);
+  }
+  private async request(
+    url: string,
+    init: RequestInit,
+    operation: string,
+    signal: AbortSignal = AbortSignal.timeout(this.timeoutMs),
+  ): Promise<Response> {
+    try {
+      return await fetch(url, {
+        ...init,
+        signal,
+      });
+    } catch (err) {
+      throw this.mapTransportError(err, operation);
+    }
+  }
+  private async readWithSignal<T>(signal: AbortSignal, read: () => Promise<T>, operation: string): Promise<T> {
+    if (signal.aborted) {
+      throw this.mapTransportError(signal.reason ?? new DOMException('The operation was aborted due to timeout', 'TimeoutError'), operation);
+    }
+    let onAbort: (() => void) | undefined;
+    try {
+      return await Promise.race([
+        read(),
+        new Promise<never>((_, reject) => {
+          onAbort = () => {
+            reject(signal.reason ?? new DOMException('The operation was aborted due to timeout', 'TimeoutError'));
+          };
+          signal.addEventListener('abort', onAbort, { once: true });
+        }),
+      ]);
+    } catch (err) {
+      throw this.mapTransportError(err, operation);
+    } finally {
+      if (onAbort) signal.removeEventListener('abort', onAbort);
+    }
+  }
+  private classifyErrorResponse(operation: string, status: number): HttpError {
+    const baseMessage =
+      operation === 'signed URL generation'
+        ? `Could not create a download URL (status ${status})`
+        : status === 401 || status === 403
+          ? `Storage authentication or permission error (status ${status})`
+          : status === 408 || status === 504
+            ? `Storage ${operation} timed out (status ${status})`
+            : status === 429 || status === 503
+              ? `Storage service is temporarily unavailable (status ${status})`
+              : `Storage ${operation} failed (status ${status})`;
+
+    if (status === 408 || status === 504) {
+      return new HttpError(504, baseMessage);
+    }
+    if (status === 429 || status === 503) {
+      return new HttpError(503, baseMessage);
+    }
+    return new HttpError(502, baseMessage);
+  }
   async put(key: string, data: Buffer, contentType = 'application/octet-stream'): Promise<void> {
-    const res = await fetch(`${this.baseUrl}/object/${this.bucket}/${key}`, {
-      method: 'POST',
-      headers: this.headers({ 'Content-Type': contentType, 'x-upsert': 'true' }),
-      body: new Uint8Array(data),
-    });
-    if (!res.ok) throw new HttpError(502, `Storage upload failed (status ${res.status})`);
+    const res = await this.request(
+      `${this.baseUrl}/object/${this.bucket}/${key}`,
+      {
+        method: 'POST',
+        headers: this.headers({ 'Content-Type': contentType, 'x-upsert': 'true' }),
+        body: new Uint8Array(data),
+      },
+      'upload',
+    );
+    if (!res.ok) throw this.classifyErrorResponse('upload', res.status);
   }
   async get(key: string): Promise<Buffer> {
-    const res = await fetch(`${this.baseUrl}/object/${this.bucket}/${key}`, { headers: this.headers() });
-    if (!res.ok) throw new HttpError(404, 'The stored file could not be found');
-    return Buffer.from(await res.arrayBuffer());
+    const signal = AbortSignal.timeout(this.timeoutMs);
+    const res = await this.request(
+      `${this.baseUrl}/object/${this.bucket}/${key}`,
+      { headers: this.headers() },
+      'download',
+      signal,
+    );
+    if (res.status === 404) throw new HttpError(404, 'The stored file could not be found');
+    if (!res.ok) throw this.classifyErrorResponse('download', res.status);
+    const raw = await this.readWithSignal(signal, () => res.arrayBuffer(), 'download');
+    return Buffer.from(raw);
   }
   async remove(key: string): Promise<void> {
-    await fetch(`${this.baseUrl}/object/${this.bucket}/${key}`, { method: 'DELETE', headers: this.headers() });
+    const safeKeyPrefix = key.slice(0, 64);
+    let res: Response;
+    try {
+      res = await this.request(
+        `${this.baseUrl}/object/${this.bucket}/${key}`,
+        { method: 'DELETE', headers: this.headers() },
+        'delete',
+      );
+    } catch (err) {
+      console.warn(
+        '[storage.remove.error]',
+        JSON.stringify({
+          keyPrefix: safeKeyPrefix,
+          statusCode: err instanceof HttpError ? err.statusCode : 502,
+          message: err instanceof Error ? err.message : 'Storage delete failed',
+        }),
+      );
+      throw err;
+    }
+    if (!res.ok && res.status !== 404) {
+      console.warn(
+        '[storage.remove.error]',
+        JSON.stringify({
+          keyPrefix: safeKeyPrefix,
+          status: res.status,
+        }),
+      );
+      throw this.classifyErrorResponse('delete', res.status);
+    }
   }
   async signedUrl(key: string, _fileName: string, expiresInSeconds = 1800): Promise<string> {
-    const res = await fetch(`${this.baseUrl}/object/sign/${this.bucket}/${key}`, {
-      method: 'POST',
-      headers: this.headers({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify({ expiresIn: expiresInSeconds }),
-    });
-    if (!res.ok) throw new HttpError(502, `Could not create a download URL (status ${res.status})`);
-    const body = (await res.json()) as { signedURL: string };
+    const signal = AbortSignal.timeout(this.timeoutMs);
+    const res = await this.request(
+      `${this.baseUrl}/object/sign/${this.bucket}/${key}`,
+      {
+        method: 'POST',
+        headers: this.headers({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ expiresIn: expiresInSeconds }),
+      },
+      'signed URL generation',
+      signal,
+    );
+    if (!res.ok) throw this.classifyErrorResponse('signed URL generation', res.status);
+    const body = await this.readWithSignal(
+      signal,
+      () => res.json() as Promise<{ signedURL?: unknown }>,
+      'signed URL generation',
+    );
+    if (typeof body?.signedURL !== 'string' || !body.signedURL) {
+      throw new HttpError(502, 'Could not create a download URL (invalid response)');
+    }
     return `${env.supabaseUrl}${body.signedURL}`;
   }
 }
@@ -151,6 +270,10 @@ export function getStorage(): StorageDriver {
     driver = env.storageDriver === 'supabase' ? new SupabaseStorage() : new LocalStorage();
   }
   return driver;
+}
+
+export function setStorageForTest(custom: StorageDriver | null): void {
+  driver = custom;
 }
 
 export function newStorageKey(organizationId: string, projectId: string, fileName: string): string {

@@ -141,32 +141,57 @@ export async function registerFileRoutes(app: FastifyInstance): Promise<void> {
       const checksum = createHash('sha256').update(buffer).digest('hex');
       const storageKey = newStorageKey(auth.organizationId, projectId, fileName);
       const mimeType = DOCUMENT_MIME[format];
+      let storageWritten = false;
       await storage.put(storageKey, buffer, mimeType);
+      storageWritten = true;
 
-      const { file, job } = await db.transaction(async (tx) => {
-        const file = await tx.one(
-          `insert into uploaded_files
-             (organization_id, project_id, file_name, format, mime_type, size_bytes, checksum, storage_key, status, metadata, uploaded_by)
-           values ($1, $2, $3, $4, $5, $6, $7, $8, 'queued', '{}'::jsonb, $9) returning *`,
-          [
-            auth.organizationId,
-            projectId,
-            fileName,
-            format,
-            mimeType,
-            buffer.length,
-            checksum,
-            storageKey,
-            auth.userId,
-          ],
-        );
-        const job = await tx.one(
-          `insert into ingestion_jobs (organization_id, project_id, file_id, status, stage, progress)
-           values ($1, $2, $3, 'queued', 'queued', 0) returning *`,
-          [auth.organizationId, projectId, file!.id],
-        );
-        return { file: file!, job: job! };
-      });
+      let file: Record<string, unknown>;
+      let job: Record<string, unknown>;
+      try {
+        const persisted = await db.transaction(async (tx) => {
+          const insertedFile = await tx.one(
+            `insert into uploaded_files
+               (organization_id, project_id, file_name, format, mime_type, size_bytes, checksum, storage_key, status, metadata, uploaded_by)
+             values ($1, $2, $3, $4, $5, $6, $7, $8, 'queued', '{}'::jsonb, $9) returning *`,
+            [
+              auth.organizationId,
+              projectId,
+              fileName,
+              format,
+              mimeType,
+              buffer.length,
+              checksum,
+              storageKey,
+              auth.userId,
+            ],
+          );
+          const insertedJob = await tx.one(
+            `insert into ingestion_jobs (organization_id, project_id, file_id, status, stage, progress)
+             values ($1, $2, $3, 'queued', 'queued', 0) returning *`,
+            [auth.organizationId, projectId, insertedFile!.id],
+          );
+          return { file: insertedFile!, job: insertedJob! };
+        });
+        file = persisted.file;
+        job = persisted.job;
+      } catch (dbErr) {
+        if (storageWritten) {
+          try {
+            await storage.remove(storageKey);
+          } catch (cleanupErr) {
+            request.log.error(
+              {
+                err: cleanupErr,
+                organizationId: auth.organizationId,
+                projectId,
+                storageKey,
+              },
+              'failed to remove orphaned storage object after upload database failure',
+            );
+          }
+        }
+        throw dbErr;
+      }
 
       accepted.push(mapFile(file));
       await recordAudit(request, {

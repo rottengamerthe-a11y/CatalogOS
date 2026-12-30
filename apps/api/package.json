@@ -16,6 +16,7 @@
     "@catalogos/shared": "*",
     "@electric-sql/pglite": "^0.2.17",
     "@fastify/cors": "^10.0.1",
+    "@fastify/helmet": "^13.2.1",
     "@fastify/multipart": "^9.0.1",
     "@fastify/rate-limit": "^10.2.1",
     "exceljs": "^4.4.0",
