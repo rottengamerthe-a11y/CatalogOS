@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, readFileSync } from 'node:fs';
 import pg from 'pg';
 
 /**
@@ -43,6 +43,25 @@ function requiredEnv(name) {
   const value = process.env[name]?.trim();
   if (!value) throw new Error(`Missing required CI PostgreSQL setting: ${name}`);
   return value;
+}
+
+function readBootstrapPassword() {
+  const envFile = process.env.CI_POSTGRES_BOOTSTRAP_ENV_FILE?.trim();
+  if (envFile) {
+    const content = readFileSync(envFile, 'utf8');
+    for (const line of content.split(/\r?\n/)) {
+      if (!line.startsWith('POSTGRES_PASSWORD=')) continue;
+      const value = line.slice('POSTGRES_PASSWORD='.length).trim();
+      if (value) {
+        mask(value);
+        return value;
+      }
+    }
+    throw new Error('Missing POSTGRES_PASSWORD in CI_POSTGRES_BOOTSTRAP_ENV_FILE');
+  }
+  const direct = requiredEnv('CI_POSTGRES_BOOTSTRAP_PASSWORD');
+  mask(direct);
+  return direct;
 }
 
 function parsePort(value) {
@@ -144,9 +163,8 @@ async function main() {
   }
   const port = parsePort(process.env.CI_POSTGRES_PORT?.trim() || '5432');
   const user = requiredEnv('CI_POSTGRES_BOOTSTRAP_USER');
-  const password = requiredEnv('CI_POSTGRES_BOOTSTRAP_PASSWORD');
+  const password = readBootstrapPassword();
   const database = process.env.CI_POSTGRES_BOOTSTRAP_DB?.trim() || 'postgres';
-  mask(password);
 
   const outputFile = process.env.GITHUB_OUTPUT;
   if (!outputFile) {

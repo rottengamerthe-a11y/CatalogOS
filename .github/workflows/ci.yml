@@ -46,23 +46,10 @@ jobs:
     name: Live PostgreSQL 17 integration suites
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    services:
-      postgres:
-        image: postgres:17
-        env:
-          POSTGRES_USER: catalogos_bootstrap
-          POSTGRES_PASSWORD: "ci_bootstrap_${{ github.run_id }}_${{ github.run_attempt }}"
-          POSTGRES_DB: postgres
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U catalogos_bootstrap -d postgres"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 24
     env:
       CI_POSTGRES_HOST: 127.0.0.1
       CI_POSTGRES_PORT: '5432'
+      CI_POSTGRES_CONTAINER: catalogos-ci-pg
       NO_COLOR: '1'
     steps:
       - name: Check out repository
@@ -77,15 +64,38 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Bootstrap disposable PostgreSQL 17 role and databases
+      - name: Start and bootstrap disposable PostgreSQL 17 container
         id: pg
         env:
-          # Keep the bootstrap credentials scoped to this setup step; live test steps
-          # receive only their per-run disposable database URL.
           CI_POSTGRES_BOOTSTRAP_USER: catalogos_bootstrap
-          CI_POSTGRES_BOOTSTRAP_PASSWORD: "ci_bootstrap_${{ github.run_id }}_${{ github.run_attempt }}"
           CI_POSTGRES_BOOTSTRAP_DB: postgres
-        run: node scripts/ci/setup-postgres.mjs
+        run: |
+          set -euo pipefail
+          env_file="$RUNNER_TEMP/pg-bootstrap.env"
+          cleanup() {
+            rm -f "$env_file"
+          }
+          trap cleanup EXIT
+
+          node -e '
+            const { randomBytes } = require("node:crypto");
+            const { writeFileSync } = require("node:fs");
+            const pw = randomBytes(32).toString("hex");
+            process.stdout.write(`::add-mask::${pw}\n`);
+            writeFileSync(
+              process.argv[1],
+              `POSTGRES_USER=${process.env.CI_POSTGRES_BOOTSTRAP_USER}\nPOSTGRES_PASSWORD=${pw}\nPOSTGRES_DB=${process.env.CI_POSTGRES_BOOTSTRAP_DB}\n`,
+              { encoding: "utf8", mode: 0o600 },
+            );
+          ' "$env_file"
+
+          docker run -d \
+            --name "$CI_POSTGRES_CONTAINER" \
+            --publish 127.0.0.1:5432:5432 \
+            --env-file "$env_file" \
+            postgres:17 >/dev/null
+
+          CI_POSTGRES_BOOTSTRAP_ENV_FILE="$env_file" node scripts/ci/setup-postgres.mjs
 
       - name: Live PostgreSQL concurrency suite
         env:
@@ -125,3 +135,7 @@ jobs:
             --file "$result" \
             --suite "src/__tests__/postgres-migration-upgrade.test.ts" \
             --expected-tests 12
+
+      - name: Stop disposable PostgreSQL 17 container
+        if: always()
+        run: docker rm -f "$CI_POSTGRES_CONTAINER" >/dev/null 2>&1 || true
