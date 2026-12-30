@@ -341,6 +341,10 @@ async function createDb(): Promise<Db> {
             },
           );
           let destroyClient = false;
+          const onClientError = () => {
+            destroyClient = true;
+          };
+          client.on('error', onClientError);
           try {
             await client.query('BEGIN');
             const result = await fn(tx);
@@ -355,6 +359,7 @@ async function createDb(): Promise<Db> {
             }
             throw error;
           } finally {
+            client.removeListener('error', onClientError);
             release();
             client.release(destroyClient);
           }

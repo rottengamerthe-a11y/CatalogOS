@@ -23,6 +23,10 @@ function makePoolDb(pool: pg.Pool): Db {
     async transaction<T>(fn: (tx: Db) => Promise<T>) {
       const client = await pool.connect();
       let destroyClient = false;
+      const onClientError = () => {
+        destroyClient = true;
+      };
+      client.on('error', onClientError);
       const tx: Db = {
         dialect: 'postgres',
         async query<R>(sql: string, params: unknown[] = []) {
@@ -53,6 +57,7 @@ function makePoolDb(pool: pg.Pool): Db {
         }
         throw error;
       } finally {
+        client.removeListener('error', onClientError);
         client.release(destroyClient);
       }
     },
@@ -182,6 +187,10 @@ describe.skipIf(!PG_URL)('Phase 3.49.1 — Real PostgreSQL 17 Execution Timeout 
     try {
       const client = await pool.connect();
       let destroyClient = false;
+      const onClientError = () => {
+        destroyClient = true;
+      };
+      client.on('error', onClientError);
       try {
         await client.query('BEGIN');
         await new Promise((resolve) => setTimeout(resolve, 350));
@@ -196,6 +205,7 @@ describe.skipIf(!PG_URL)('Phase 3.49.1 — Real PostgreSQL 17 Execution Timeout 
         const code = (termErr as { code?: string }).code;
         expect(['25P03', '57P01', undefined].includes(code)).toBe(true);
       } finally {
+        client.removeListener('error', onClientError);
         client.release(destroyClient);
       }
 
