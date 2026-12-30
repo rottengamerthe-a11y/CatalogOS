@@ -1,0 +1,95 @@
+@import '@fontsource-variable/instrument-sans';
+@import '@fontsource-variable/jetbrains-mono';
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    color-scheme: light;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    @apply bg-paper text-ink font-sans antialiased;
+    font-feature-settings: 'ss01' on, 'cv05' on;
+    text-rendering: optimizeLegibility;
+  }
+
+  ::selection {
+    @apply bg-accent/20;
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: #cfccc0 transparent;
+  }
+
+  *::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  *::-webkit-scrollbar-thumb {
+    background: #cfccc0;
+    border-radius: 8px;
+  }
+
+  h1,
+  h2,
+  h3 {
+    letter-spacing: -0.02em;
+  }
+
+  a {
+    @apply outline-none;
+  }
+
+  :focus-visible {
+    @apply outline-none ring-2 ring-accent/40 ring-offset-2 ring-offset-paper;
+  }
+
+  input[type='checkbox'] {
+    accent-color: #d6461d;
+  }
+}
+
+@layer components {
+  .label-mono {
+    @apply font-mono text-2xs uppercase tracking-[0.14em] text-muted;
+  }
+
+  .rule-grid {
+    background-image:
+      linear-gradient(to right, rgba(21, 23, 26, 0.035) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(21, 23, 26, 0.035) 1px, transparent 1px);
+    background-size: 28px 28px;
+  }
+
+  .skeleton {
+    @apply animate-shimmer rounded-sm;
+    background: linear-gradient(90deg, #ecebe4 25%, #f5f4ef 37%, #ecebe4 63%);
+    background-size: 400% 100%;
+  }
+
+  .field {
+    @apply w-full rounded-sm border border-line bg-surface px-3 py-2 text-sm text-ink placeholder:text-muted/70
+      focus:border-ink/40 focus:outline-none focus:ring-2 focus:ring-accent/25 disabled:bg-paper disabled:text-muted;
+  }
+
+  .table-cell {
+    @apply px-3 py-2.5 align-middle text-sm;
+  }
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+}

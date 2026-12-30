@@ -1,0 +1,250 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  quality:
+    name: Typecheck and API tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # Keep the embedded PGlite path isolated. Live PostgreSQL suites run in the
+      # dedicated postgres-integration job with separate disposable databases.
+      CATALOGOS_PG_TEST_URL: ''
+      CATALOGOS_REQUIRE_POSTGRES: '0'
+      NO_COLOR: '1'
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Repository TypeScript checks
+        run: npm run typecheck
+
+      - name: Existing API test suite
+        run: npm run test -w @catalogos/api
+
+  frontend:
+    name: Frontend TypeScript, tests and build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      NO_COLOR: '1'
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Frontend TypeScript check
+        run: npm run typecheck -w @catalogos/web
+
+      - name: Complete frontend Vitest suite
+        run: |
+          set -euo pipefail
+          result="$RUNNER_TEMP/web-vitest.json"
+          vitest_exit=0
+          npm run test -w @catalogos/web -- --run --reporter=default --reporter=json --outputFile="$result" || vitest_exit=$?
+
+          node -e '
+            const fs = require("node:fs");
+            const file = process.argv[1];
+            const vitestExit = Number(process.argv[2]);
+
+            if (!fs.existsSync(file)) {
+              console.error(`Frontend Vitest JSON report missing at ${file} (vitest exit=${vitestExit}).`);
+              process.exit(vitestExit !== 0 ? vitestExit : 1);
+            }
+
+            let r;
+            try {
+              r = JSON.parse(fs.readFileSync(file, "utf8"));
+            } catch (err) {
+              console.error(`Frontend Vitest JSON report is malformed at ${file} (vitest exit=${vitestExit}): ${err && err.message ? err.message : err}`);
+              process.exit(vitestExit !== 0 ? vitestExit : 1);
+            }
+
+            const suites = Array.isArray(r.testResults) ? r.testResults : [];
+            for (const suite of suites) {
+              const assertions = Array.isArray(suite.assertionResults) ? suite.assertionResults : [];
+              const badAssertions = assertions.filter((a) => a.status !== "passed");
+              if (suite.status !== "passed" || badAssertions.length > 0) {
+                console.error(`::error::Vitest suite ${suite.name} (${suite.status})`);
+                if (suite.message) {
+                  console.error(suite.message);
+                }
+                for (const a of badAssertions) {
+                  const testName = a.fullName || a.title || "<unnamed>";
+                  console.error(`FAILED/NON-PASSED TEST [${a.status}]: ${suite.name} > ${testName}`);
+                  const failures = Array.isArray(a.failureMessages) ? a.failureMessages : [];
+                  for (const msg of failures) {
+                    console.error(msg);
+                  }
+                }
+              }
+            }
+
+            const problems = [];
+            if (r.success !== true) problems.push("success=" + r.success);
+            if (r.numFailedTests !== 0) problems.push("failedTests=" + r.numFailedTests);
+            if (r.numFailedTestSuites !== 0) problems.push("failedSuites=" + r.numFailedTestSuites);
+            if (r.numPendingTests !== 0) problems.push("skippedOrPendingTests=" + r.numPendingTests);
+            if (r.numTodoTests !== 0) problems.push("todoTests=" + r.numTodoTests);
+            if (!(r.numPassedTests > 0)) problems.push("passedTests=" + r.numPassedTests);
+            if (vitestExit !== 0 || problems.length > 0) {
+              console.error(
+                "Frontend Vitest verification failed:",
+                [...(vitestExit !== 0 ? [`exitCode=${vitestExit}`] : []), ...problems].join(", "),
+              );
+              process.exit(vitestExit !== 0 ? vitestExit : 1);
+            }
+            console.log(`Frontend Vitest verified: ${r.numPassedTestSuites} files, ${r.numPassedTests} tests passed, 0 skipped, 0 failed.`);
+          ' "$result" "$vitest_exit"
+
+      - name: Upload frontend Vitest JSON report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-vitest-report
+          path: ${{ runner.temp }}/web-vitest.json
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Frontend Vite production build
+        run: npm run build -w @catalogos/web
+
+  postgres-integration:
+    name: Live PostgreSQL 17 integration suites
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CI_POSTGRES_HOST: 127.0.0.1
+      CI_POSTGRES_PORT: '5432'
+      CI_POSTGRES_CONTAINER: catalogos-ci-pg
+      NO_COLOR: '1'
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Start and bootstrap disposable PostgreSQL 17 container
+        id: pg
+        env:
+          CI_POSTGRES_BOOTSTRAP_USER: catalogos_bootstrap
+          CI_POSTGRES_BOOTSTRAP_DB: postgres
+        run: |
+          set -euo pipefail
+          env_file="$RUNNER_TEMP/pg-bootstrap.env"
+          cleanup() {
+            rm -f "$env_file"
+          }
+          trap cleanup EXIT
+
+          node -e '
+            const { randomBytes } = require("node:crypto");
+            const { writeFileSync } = require("node:fs");
+            const pw = randomBytes(32).toString("hex");
+            process.stdout.write(`::add-mask::${pw}\n`);
+            writeFileSync(
+              process.argv[1],
+              `POSTGRES_USER=${process.env.CI_POSTGRES_BOOTSTRAP_USER}\nPOSTGRES_PASSWORD=${pw}\nPOSTGRES_DB=${process.env.CI_POSTGRES_BOOTSTRAP_DB}\n`,
+              { encoding: "utf8", mode: 0o600 },
+            );
+          ' "$env_file"
+
+          docker run -d \
+            --name "$CI_POSTGRES_CONTAINER" \
+            --publish 127.0.0.1:5432:5432 \
+            --env-file "$env_file" \
+            postgres:17 >/dev/null
+
+          CI_POSTGRES_BOOTSTRAP_ENV_FILE="$env_file" node scripts/ci/setup-postgres.mjs
+
+      - name: Live PostgreSQL concurrency suite
+        env:
+          CATALOGOS_PG_TEST_URL: ${{ steps.pg.outputs.url_concurrency }}
+          CATALOGOS_REQUIRE_POSTGRES: '1'
+        run: |
+          set -euo pipefail
+          result="$RUNNER_TEMP/postgres-concurrency.json"
+          npm run test -w @catalogos/api -- --run --reporter=json --outputFile="$result" src/__tests__/postgres-concurrency.test.ts
+          node scripts/ci/verify-vitest-results.mjs \
+            --file "$result" \
+            --suite "src/__tests__/postgres-concurrency.test.ts" \
+            --expected-tests 5
+
+      - name: Live PostgreSQL retry state-machine suite
+        env:
+          CATALOGOS_PG_TEST_URL: ${{ steps.pg.outputs.url_retry }}
+          CATALOGOS_REQUIRE_POSTGRES: '1'
+        run: |
+          set -euo pipefail
+          result="$RUNNER_TEMP/postgres-retry-state-machine.json"
+          npm run test -w @catalogos/api -- --run --reporter=json --outputFile="$result" src/__tests__/postgres-retry-state-machine.test.ts
+          node scripts/ci/verify-vitest-results.mjs \
+            --file "$result" \
+            --suite "src/__tests__/postgres-retry-state-machine.test.ts" \
+            --expected-tests 7
+
+      - name: Live PostgreSQL migration upgrade suite
+        env:
+          CATALOGOS_PG_TEST_URL: ${{ steps.pg.outputs.url_migrations }}
+          CATALOGOS_REQUIRE_POSTGRES: '1'
+        run: |
+          set -euo pipefail
+          result="$RUNNER_TEMP/postgres-migration-upgrade.json"
+          npm run test -w @catalogos/api -- --run --reporter=json --outputFile="$result" src/__tests__/postgres-migration-upgrade.test.ts
+          node scripts/ci/verify-vitest-results.mjs \
+            --file "$result" \
+            --suite "src/__tests__/postgres-migration-upgrade.test.ts" \
+            --expected-tests 12
+
+      - name: Live PostgreSQL execution timeout suite
+        env:
+          CATALOGOS_PG_TEST_URL: ${{ steps.pg.outputs.url_timeouts }}
+          CATALOGOS_REQUIRE_POSTGRES: '1'
+        run: |
+          set -euo pipefail
+          result="$RUNNER_TEMP/postgres-execution-timeouts.json"
+          npm run test -w @catalogos/api -- --run --reporter=json --outputFile="$result" src/__tests__/postgres-execution-timeouts.test.ts
+          node scripts/ci/verify-vitest-results.mjs \
+            --file "$result" \
+            --suite "src/__tests__/postgres-execution-timeouts.test.ts" \
+            --expected-tests 5
+
+      - name: Stop disposable PostgreSQL 17 container
+        if: always()
+        run: docker rm -f "$CI_POSTGRES_CONTAINER" >/dev/null 2>&1 || true
