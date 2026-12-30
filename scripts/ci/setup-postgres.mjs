@@ -20,6 +20,7 @@ const databaseNames = {
   url_concurrency: 'catalogos_ci_concurrency',
   url_retry: 'catalogos_ci_retry',
   url_migrations: 'catalogos_ci_migrations',
+  url_timeouts: 'catalogos_ci_timeouts',
 };
 const testRole = 'catalogos_ci';
 const loopbackHosts = new Set(['127.0.0.1', 'localhost', '::1']);

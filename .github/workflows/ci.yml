@@ -183,6 +183,19 @@ jobs:
             --suite "src/__tests__/postgres-migration-upgrade.test.ts" \
             --expected-tests 12
 
+      - name: Live PostgreSQL execution timeout suite
+        env:
+          CATALOGOS_PG_TEST_URL: ${{ steps.pg.outputs.url_timeouts }}
+          CATALOGOS_REQUIRE_POSTGRES: '1'
+        run: |
+          set -euo pipefail
+          result="$RUNNER_TEMP/postgres-execution-timeouts.json"
+          npm run test -w @catalogos/api -- --run --reporter=json --outputFile="$result" src/__tests__/postgres-execution-timeouts.test.ts
+          node scripts/ci/verify-vitest-results.mjs \
+            --file "$result" \
+            --suite "src/__tests__/postgres-execution-timeouts.test.ts" \
+            --expected-tests 5
+
       - name: Stop disposable PostgreSQL 17 container
         if: always()
         run: docker rm -f "$CI_POSTGRES_CONTAINER" >/dev/null 2>&1 || true

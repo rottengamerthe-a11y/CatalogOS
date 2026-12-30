@@ -83,3 +83,14 @@ export function isDbUnavailableError(error: unknown): boolean {
   }
   return false;
 }
+
+/** PostgreSQL query_canceled (57014), raised when server-side statement_timeout fires. */
+export function isStatementTimeoutError(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) return false;
+  const rec = error as { code?: unknown; cause?: unknown };
+  if (rec.code === '57014') return true;
+  if (rec.cause && typeof rec.cause === 'object') {
+    return (rec.cause as { code?: unknown }).code === '57014';
+  }
+  return false;
+}

@@ -24,6 +24,13 @@ export class JobShutdownAbortError extends Error {
   }
 }
 
+export class JobExecutionTimeoutError extends Error {
+  constructor(jobId: string, timeoutMs: number) {
+    super(`Ingestion job ${jobId} exceeded execution timeout of ${timeoutMs}ms`);
+    this.name = 'JobExecutionTimeoutError';
+  }
+}
+
 export function generateWorkerId(prefix = 'worker'): string {
   const host = os.hostname().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 24) || 'host';
   return `${prefix}-${host}-${process.pid}-${randomUUID().slice(0, 8)}`;
@@ -82,6 +89,8 @@ export interface RunIngestionOptions {
   heartbeatIntervalMs?: number;
   /** Optional abort signal triggered when shutdown grace period expires. */
   signal?: AbortSignal;
+  /** Maximum execution duration in milliseconds (defaults to `env.jobExecutionTimeoutMs`). */
+  executionTimeoutMs?: number;
   /** Test seam invoked after `assertOwned()` and immediately before `persistExtractionBatch()`. */
   onBeforeBatchPersist?: (batchIndex: number) => Promise<void> | void;
 }
@@ -180,14 +189,77 @@ export async function runIngestionJob(jobId: string, options: RunIngestionOption
     }
   };
 
+  const executionTimeoutMs = Math.max(50, options.executionTimeoutMs ?? env.jobExecutionTimeoutMs);
+  const startedMonotonic = performance.now();
+  const deadlineMonotonic = startedMonotonic + executionTimeoutMs;
+  const executionController = new AbortController();
+  let executionTimedOut = false;
+  let shutdownAborted = Boolean(options.signal?.aborted);
+
+  const onExternalAbort = () => {
+    shutdownAborted = true;
+    stopHeartbeat();
+    executionController.abort(new JobShutdownAbortError(jobId));
+  };
+
   if (options.signal) {
-    if (options.signal.aborted) stopHeartbeat();
-    else options.signal.addEventListener('abort', stopHeartbeat, { once: true });
+    if (options.signal.aborted) {
+      onExternalAbort();
+    } else {
+      options.signal.addEventListener('abort', onExternalAbort, { once: true });
+    }
   }
 
+  const executionTimer = setTimeout(() => {
+    if (!shutdownAborted) {
+      executionTimedOut = true;
+      stopHeartbeat();
+      executionController.abort(new JobExecutionTimeoutError(jobId, executionTimeoutMs));
+    }
+  }, executionTimeoutMs);
+  executionTimer.unref?.();
+
+  const throwIfAbortedOrTimedOut = () => {
+    if (shutdownAborted || options.signal?.aborted) {
+      stopHeartbeat();
+      throw new JobShutdownAbortError(jobId);
+    }
+    if (executionTimedOut || performance.now() >= deadlineMonotonic) {
+      executionTimedOut = true;
+      stopHeartbeat();
+      if (!executionController.signal.aborted) {
+        executionController.abort(new JobExecutionTimeoutError(jobId, executionTimeoutMs));
+      }
+      throw new JobExecutionTimeoutError(jobId, executionTimeoutMs);
+    }
+  };
+
+  const raceWithExecution = async <T>(promise: Promise<T>): Promise<T> => {
+    throwIfAbortedOrTimedOut();
+    let onAbort: (() => void) | undefined;
+    try {
+      return await Promise.race([
+        promise,
+        new Promise<never>((_, reject) => {
+          onAbort = () => {
+            if (shutdownAborted || options.signal?.aborted) {
+              reject(new JobShutdownAbortError(jobId));
+            } else {
+              executionTimedOut = true;
+              reject(new JobExecutionTimeoutError(jobId, executionTimeoutMs));
+            }
+          };
+          executionController.signal.addEventListener('abort', onAbort, { once: true });
+        }),
+      ]);
+    } finally {
+      if (onAbort) executionController.signal.removeEventListener('abort', onAbort);
+    }
+  };
+
   heartbeatTimer = setInterval(() => {
-    if (heartbeatInFlight || ownershipLost || options.signal?.aborted) {
-      if (options.signal?.aborted) stopHeartbeat();
+    if (heartbeatInFlight || ownershipLost || executionTimedOut || shutdownAborted || options.signal?.aborted) {
+      if (executionTimedOut || shutdownAborted || options.signal?.aborted) stopHeartbeat();
       return;
     }
     heartbeatInFlight = true;
@@ -208,10 +280,7 @@ export async function runIngestionJob(jobId: string, options: RunIngestionOption
   heartbeatTimer.unref?.();
 
   const assertOwned = async () => {
-    if (options.signal?.aborted) {
-      stopHeartbeat();
-      throw new JobShutdownAbortError(jobId);
-    }
+    throwIfAbortedOrTimedOut();
     if (ownershipLost) {
       stopHeartbeat();
       throw new JobOwnershipLostError(jobId, ownerId);
@@ -260,7 +329,7 @@ export async function runIngestionJob(jobId: string, options: RunIngestionOption
   let duplicateCandidates = 0;
 
   try {
-    const buffer = await getStorage().get(file.storage_key);
+    const buffer = await raceWithExecution(getStorage().get(file.storage_key));
     const storedFormat =
       file.format === 'pdf' || file.format === 'xlsx' || file.format === 'xls' || file.format === 'csv'
         ? file.format
@@ -269,7 +338,7 @@ export async function runIngestionJob(jobId: string, options: RunIngestionOption
     if (!format) throw new HttpError(400, 'The stored document has an unsupported format');
 
     await progress('parsing document', 35);
-    const metadata = await parseDocumentMetadata(buffer, format);
+    const metadata = await raceWithExecution(parseDocumentMetadata(buffer, format));
     partialStats = {
       ...partialStats,
       format: metadata.format,
@@ -282,10 +351,12 @@ export async function runIngestionJob(jobId: string, options: RunIngestionOption
     };
 
     await progress('extracting product data', 55);
-    const extraction = await extractFromBuffer(buffer, file.file_name, true, {
-      provider: options.provider,
-      pdfEntityAssemblyMode: options.pdfEntityAssemblyMode,
-    });
+    const extraction = await raceWithExecution(
+      extractFromBuffer(buffer, file.file_name, true, {
+        provider: options.provider,
+        pdfEntityAssemblyMode: options.pdfEntityAssemblyMode,
+      }),
+    );
 
     const consolidated = consolidateExtractedProducts(extraction.products, job.file_id);
     const warnings = [...(metadata.warnings ?? []), ...extraction.warnings];
@@ -521,11 +592,13 @@ export async function runIngestionJob(jobId: string, options: RunIngestionOption
     // Only stable, safe messages reach the UI. Provider bodies, SQL text and storage
     // keys stay out of the error column and the audit metadata.
     const message =
-      err instanceof ProviderError
-        ? err.message
-        : err instanceof HttpError
+      err instanceof JobExecutionTimeoutError
+        ? 'The ingestion job exceeded the maximum execution time limit'
+        : err instanceof ProviderError
           ? err.message
-          : 'The document could not be parsed safely';
+          : err instanceof HttpError
+            ? err.message
+            : 'The document could not be parsed safely';
     const diag = extractSafeErrorDiagnostics(err, currentStage);
     console.error(
       '[ingestion.failed]',
@@ -604,6 +677,8 @@ export async function runIngestionJob(jobId: string, options: RunIngestionOption
       );
     }
   } finally {
+    clearTimeout(executionTimer);
+    options.signal?.removeEventListener('abort', onExternalAbort);
     stopHeartbeat();
   }
 }

@@ -18,6 +18,7 @@ export interface StartWorkerOptions {
   workerId?: string;
   leaseDurationMs?: number;
   heartbeatIntervalMs?: number;
+  executionTimeoutMs?: number;
   /** Optional runner override for deterministic lifecycle/timeout tests. */
   runner?: (jobId: string, options: RunIngestionOptions) => Promise<void>;
   /** Optional recovery override for deterministic scheduling/outage tests. */
@@ -142,6 +143,7 @@ export function startWorker(
         workerId: currentWorkerId,
         leaseDurationMs,
         heartbeatIntervalMs,
+        executionTimeoutMs: opts.executionTimeoutMs,
         signal: controller.signal,
       });
       activeJobPromise = runPromise;

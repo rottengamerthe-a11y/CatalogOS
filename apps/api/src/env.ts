@@ -49,6 +49,9 @@ export const env = {
   databaseUrl: process.env.DATABASE_URL?.trim() || null,
   dbConnectionTimeoutMs: rawDbConnectionTimeoutMs,
   dbConnectionTimeoutMsValue: parseDbConnectionTimeoutMs(rawDbConnectionTimeoutMs) ?? DEFAULT_DB_CONNECTION_TIMEOUT_MS,
+  dbStatementTimeoutMs: int(process.env.DB_STATEMENT_TIMEOUT_MS, 30_000, 1_000, 300_000),
+  dbIdleInTransactionTimeoutMs: int(process.env.DB_IDLE_IN_TRANSACTION_TIMEOUT_MS, 60_000, 5_000, 300_000),
+  dbPoolIdleTimeoutMs: int(process.env.DB_POOL_IDLE_TIMEOUT_MS, 30_000, 1_000, 300_000),
   /** Directory for the embedded Postgres (PGlite) used when DATABASE_URL is absent. */
   dataDir: process.env.CATALOGOS_DATA_DIR
     ? path.resolve(process.env.CATALOGOS_DATA_DIR)
@@ -92,6 +95,7 @@ export const env = {
   persistenceBatchSize: int(process.env.PERSISTENCE_BATCH_SIZE, 200, 1, 1_000),
   workerMaxRecoveryAttempts: int(process.env.WORKER_MAX_RECOVERY_ATTEMPTS, 3, 1, 20),
   workerMaxManualRetries: int(process.env.WORKER_MAX_MANUAL_RETRIES, 5, 1, 50),
+  jobExecutionTimeoutMs: int(process.env.JOB_EXECUTION_TIMEOUT_MS, 600_000, 1_000, 3_600_000),
   rateLimitPerMinute: num(process.env.RATE_LIMIT_PER_MINUTE, 300),
 };
 

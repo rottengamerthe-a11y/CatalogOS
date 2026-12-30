@@ -6,7 +6,7 @@ import rateLimit from '@fastify/rate-limit';
 import { ZodError } from 'zod';
 import { env } from './env.js';
 import { checkDatabaseReadiness, getDb, migrate, type Db } from './db/index.js';
-import { HttpError, isDbUnavailableError, isRetryableTransactionError } from './lib/errors.js';
+import { HttpError, isDbUnavailableError, isRetryableTransactionError, isStatementTimeoutError } from './lib/errors.js';
 import { claimsFromPayload, verifyToken, type AuthClaims } from './lib/auth.js';
 import { requireAuth } from './lib/context.js';
 import { registerAuthRoutes } from './routes/auth.js';
@@ -179,6 +179,12 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
       reply.header('Retry-After', '1');
       return reply.code(503).send({
         error: 'Database is temporarily unavailable. Please try again shortly.',
+      });
+    }
+    if (isStatementTimeoutError(error)) {
+      request.log.warn({ err: error }, 'database query timed out');
+      return reply.code(504).send({
+        error: 'The database query exceeded the maximum execution time limit.',
       });
     }
     const status = (error as { statusCode?: number }).statusCode;

@@ -249,6 +249,9 @@ function redactPoolErrorMessage(input: string): string {
 export interface PostgresPoolOptions {
   max?: number;
   connectionTimeoutMillis?: number;
+  idleTimeoutMillis?: number;
+  statementTimeoutMs?: number;
+  idleInTransactionSessionTimeoutMs?: number;
   onError?: (diagnostics: { errorClass: string; errorCode: string | null; message: string }) => void;
 }
 
@@ -257,6 +260,10 @@ export function createPostgresPool(connectionString: string, options: PostgresPo
     connectionString,
     max: options.max ?? 10,
     connectionTimeoutMillis: options.connectionTimeoutMillis ?? env.dbConnectionTimeoutMsValue,
+    idleTimeoutMillis: options.idleTimeoutMillis ?? env.dbPoolIdleTimeoutMs,
+    statement_timeout: options.statementTimeoutMs ?? env.dbStatementTimeoutMs,
+    idle_in_transaction_session_timeout:
+      options.idleInTransactionSessionTimeoutMs ?? env.dbIdleInTransactionTimeoutMs,
   });
 
   pool.on('error', (err) => {
@@ -333,6 +340,7 @@ async function createDb(): Promise<Db> {
               await client.query(sql);
             },
           );
+          let destroyClient = false;
           try {
             await client.query('BEGIN');
             const result = await fn(tx);
@@ -342,12 +350,13 @@ async function createDb(): Promise<Db> {
             try {
               await client.query('ROLLBACK');
             } catch {
-              // The original error is more useful than a rollback failure.
+              // If rollback fails, the client state is uncertain; destroy instead of returning to idle pool.
+              destroyClient = true;
             }
             throw error;
           } finally {
             release();
-            client.release();
+            client.release(destroyClient);
           }
         },
         async close() {
@@ -504,6 +513,7 @@ export async function migrate(db: Db, log: (msg: string) => void = () => {}): Pr
         // The check and the DDL run under the same advisory lock, so two instances
         // starting together cannot both decide a migration is unapplied.
         await acquireMigrationLock(tx);
+        await tx.exec('set local statement_timeout = 0');
         const existing = await tx.one('select 1 as x from _migrations where name = $1', [file]);
         if (existing) return false;
         const sql = readFileSync(path.join(migrationsDir, file), 'utf8');
