@@ -108,6 +108,15 @@ describe.skipIf(!PG_URL)('Phase 3.49.1 — Real PostgreSQL 17 Execution Timeout 
     const pool = createPostgresPool(PG_URL!, { statementTimeoutMs: 120, max: 2 });
     const app = await buildApp();
     try {
+      app.get('/api/test-pg-timeout', async () => {
+        await pool.query('select pg_sleep(1.5)');
+        return { ok: true };
+      });
+      app.get('/api/test-pg-other-error', async () => {
+        await pool.query('select * from non_existent_table_phase_3_49_1');
+        return { ok: true };
+      });
+
       const reg = await app.inject({
         method: 'POST',
         url: '/api/auth/register',
@@ -120,15 +129,6 @@ describe.skipIf(!PG_URL)('Phase 3.49.1 — Real PostgreSQL 17 Execution Timeout 
       });
       expect(reg.statusCode).toBe(201);
       const { token } = reg.json() as { token: string };
-
-      app.get('/api/test-pg-timeout', async () => {
-        await pool.query('select pg_sleep(1.5)');
-        return { ok: true };
-      });
-      app.get('/api/test-pg-other-error', async () => {
-        await pool.query('select * from non_existent_table_phase_3_49_1');
-        return { ok: true };
-      });
 
       const timeoutRes = await app.inject({
         method: 'GET',
