@@ -42,6 +42,53 @@ jobs:
       - name: Existing API test suite
         run: npm run test -w @catalogos/api
 
+  frontend:
+    name: Frontend TypeScript, tests and build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      NO_COLOR: '1'
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Frontend TypeScript check
+        run: npm run typecheck -w @catalogos/web
+
+      - name: Complete frontend Vitest suite
+        run: |
+          set -euo pipefail
+          result="$RUNNER_TEMP/web-vitest.json"
+          npm run test -w @catalogos/web -- --run --reporter=json --outputFile="$result"
+          node -e '
+            const fs = require("node:fs");
+            const r = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+            const problems = [];
+            if (r.success !== true) problems.push("success=" + r.success);
+            if (r.numFailedTests !== 0) problems.push("failedTests=" + r.numFailedTests);
+            if (r.numFailedTestSuites !== 0) problems.push("failedSuites=" + r.numFailedTestSuites);
+            if (r.numPendingTests !== 0) problems.push("skippedOrPendingTests=" + r.numPendingTests);
+            if (r.numTodoTests !== 0) problems.push("todoTests=" + r.numTodoTests);
+            if (!(r.numPassedTests > 0)) problems.push("passedTests=" + r.numPassedTests);
+            if (problems.length > 0) {
+              console.error("Frontend Vitest verification failed:", problems.join(", "));
+              process.exit(1);
+            }
+            console.log(`Frontend Vitest verified: ${r.numPassedTestSuites} files, ${r.numPassedTests} tests passed, 0 skipped, 0 failed.`);
+          ' "$result"
+
+      - name: Frontend Vite production build
+        run: npm run build -w @catalogos/web
+
   postgres-integration:
     name: Live PostgreSQL 17 integration suites
     runs-on: ubuntu-latest
