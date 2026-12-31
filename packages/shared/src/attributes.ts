@@ -76,7 +76,9 @@ export const ATTRIBUTE_DEFINITIONS: AttributeDefinition[] = [
     'poles', 'number of poles', 'pole', 'ways', 'no. of poles', 'nº poles', 'n° poles', 'no poles',
   ], { range: [1, 24] }),
   def('breaking_capacity', 'Breaking capacity', 'electrical', 'kA', 'number', [
-    'breaking capacity', 'rated breaking capacity', 'short circuit capacity', 'short-circuit capacity', 'icn', 'icu',
+    'breaking capacity', 'rated breaking capacity', 'short circuit capacity', 'short-circuit capacity',
+    'short circuit rating', 'short-circuit rating', 'short circuit breaking capacity', 'short-circuit breaking capacity',
+    'rated short circuit capacity', 'rated short-circuit capacity', 'icn', 'icu',
     'interr rating', 'interr. rating', 'interrupting rating', 'interrupting capacity',
   ], { range: [0.1, 200] }),
   def('thermal_trip', 'Thermal trip', 'electrical', 'A', 'string', [

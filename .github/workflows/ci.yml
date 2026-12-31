@@ -39,6 +39,9 @@ jobs:
       - name: Repository TypeScript checks
         run: npm run typecheck
 
+      - name: Synthetic extraction benchmark
+        run: npm run test:benchmark -w @catalogos/api
+
       - name: Existing API test suite
         run: npm run test -w @catalogos/api
 

@@ -522,14 +522,17 @@ function isMotorCoordinationReferenceTable(
   sectionRows: OrchestratorInputRow[],
   columnClassifications: ColumnClassification[],
 ): boolean {
-  if (columnClassifications.some((c) => c.role === 'sku')) return false;
-
   const headerTexts: string[] = [];
   for (const col of columnClassifications) {
     if (col.headerText) headerTexts.push(col.headerText);
   }
-  for (const row of sectionRows) {
-    if (row.isHeaderCandidate || row.role === 'table_header') {
+  const firstSkuRowIdx = sectionRows.findIndex((r) =>
+    r.cells.some((c) => isStrongPartNumberToken(c.text.trim())),
+  );
+  const preDataEnd = firstSkuRowIdx === -1 ? Math.min(3, sectionRows.length) : firstSkuRowIdx;
+  for (let i = 0; i < sectionRows.length; i += 1) {
+    const row = sectionRows[i]!;
+    if (row.isHeaderCandidate || row.role === 'table_header' || i < preDataEnd) {
       if (row.rawText) headerTexts.push(row.rawText);
       for (const cell of row.cells) {
         if (cell.text) headerTexts.push(cell.text);
@@ -538,8 +541,10 @@ function isMotorCoordinationReferenceTable(
   }
   if (headerTexts.length === 0) return false;
 
-  const hasSkuHeaderHint = headerTexts.some((t) => PASSTHROUGH_SKU_HEADER_HINT.test(t));
+  const hasSkuHeaderHint = headerTexts.some((t) => PASSTHROUGH_SKU_HEADER_HINT.test(t) || /\bsku\b|\breference\(?s?\)?\b/i.test(t));
   if (hasSkuHeaderHint) return false;
+
+  const hasInferredSkuCol = columnClassifications.some((c) => c.role === 'sku');
 
   const hasMotorPowerHeader = headerTexts.some((t) => /\bP\s*\(\s*kW\s*\)/i.test(t));
   const hasMotorCurrentHeader = headerTexts.some((t) => /\bI\s*\(\s*A\s*\)/i.test(t));
@@ -556,13 +561,39 @@ function isMotorCoordinationReferenceTable(
     }
   }
 
-  return (
+  if (
+    !hasInferredSkuCol &&
     hasMotorPowerHeader &&
     hasMotorCurrentHeader &&
     voltageBands.size >= 2 &&
     hasTypeHeader &&
     hasBreakerRatingHeader
-  );
+  ) {
+    return true;
+  }
+
+  // Multi-device motor-coordination combination table (e.g. Motor kW / Motor FLC mapped
+  // to >= 2 distinct coordination device-role columns such as Circuit breaker + Contactor
+  // + Overload relay, with zero commercial SKU header hint).
+  const hasMotorInputHeader = headerTexts.some((t) =>
+    /\b(?:motor\s*(?:power|kw|hp|flc|current)|flc)\b/i.test(t),
+  ) || (hasMotorPowerHeader && hasMotorCurrentHeader);
+  if (!hasMotorInputHeader) return false;
+
+  const deviceRoles = new Set<string>();
+  for (const t of headerTexts) {
+    if (/\b(?:circuit\s*breaker|mccb|mcb|breaker|switch[-\s]*disconnector|fuse)\b/i.test(t)) {
+      deviceRoles.add('breaker');
+    }
+    if (/\bcontactor\b/i.test(t)) {
+      deviceRoles.add('contactor');
+    }
+    if (/\b(?:overload\s*relay|thermal\s*overload|starter\s*relay)\b/i.test(t)) {
+      deviceRoles.add('relay');
+    }
+  }
+
+  return deviceRoles.size >= 2;
 }
 
 function resolvePassthroughSkuColumns(

@@ -1076,5 +1076,40 @@ describe('Phase 2.3.1: Header & Column Semantic Classifier', () => {
       });
       expect(classifyTableColumns(p68Table).isExcludedNonProductTable).toBeUndefined();
     });
+
+    it('Phase 3.62: maps Short-Circuit Rating variants to breaking_capacity without misclassifying unrelated ratings', () => {
+      for (const header of [
+        'Short-Circuit Rating',
+        'Short circuit rating',
+        'Short-circuit breaking capacity',
+        'Rated short-circuit capacity',
+      ]) {
+        const res = classifyTableColumns(
+          mockTable({
+            headerRows: [['Cat. No.', header]],
+            dataRows: [
+              ['GG-250-3P', '36 kA'],
+              ['GG-400-3P', '50 kA'],
+            ],
+          }),
+        );
+        expect(res.columns[1]!.role).toBe('specification');
+        expect(res.columns[1]!.attributeKey).toBe('breaking_capacity');
+      }
+
+      // Unrelated electrical ratings must NOT map to breaking_capacity
+      const unrelated = classifyTableColumns(
+        mockTable({
+          headerRows: [['Cat. No.', 'Nominal Current', 'Rated voltage', 'Rating']],
+          dataRows: [
+            ['GG-250-3P', '250 A', '400 V', '36 kA'],
+            ['GG-400-3P', '400 A', '400 V', '50 kA'],
+          ],
+        }),
+      );
+      expect(unrelated.columns[1]!.attributeKey).toBe('current');
+      expect(unrelated.columns[2]!.attributeKey).toBe('voltage');
+      expect(unrelated.columns[3]!.attributeKey).toBeNull();
+    });
   });
 });

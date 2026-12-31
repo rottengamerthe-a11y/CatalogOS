@@ -10,7 +10,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "db:reset": "node scripts/run.mjs development run src/scripts/reset-db.ts",
     "db:seed": "node scripts/run.mjs development run src/scripts/seed.ts",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:benchmark": "vitest run src/__tests__/benchmark-evaluator.test.ts src/__tests__/benchmark-synthetic.test.ts"
   },
   "dependencies": {
     "@catalogos/shared": "*",
