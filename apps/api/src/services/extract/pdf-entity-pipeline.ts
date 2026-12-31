@@ -1567,10 +1567,91 @@ function buildEntityExtractedProduct(
   };
 }
 
+export interface InheritedContinuationFamilyContext {
+  productFamily: string;
+  sourcePage: number;
+  sourceTableId: string;
+}
+
+interface CrossPageContinuationTableContext extends InheritedContinuationFamilyContext {
+  headerSignature: string[];
+  columnRoles: string[];
+}
+
+function normalizeTableHeaderSignature(
+  table: TableRegion,
+  colClass: TableClassificationResult,
+): string[] {
+  if (table.headerRowIndices.length > 0) {
+    const lastHeaderIdx = table.headerRowIndices[table.headerRowIndices.length - 1]!;
+    const headerRow = table.rows[lastHeaderIdx];
+    if (headerRow) {
+      const byCol = new Array<string>(colClass.columns.length).fill('');
+      for (const cell of headerRow.cells) {
+        if (cell.columnIndex >= 0 && cell.columnIndex < byCol.length) {
+          byCol[cell.columnIndex] = cell.text.trim().toLowerCase().replace(/\s+/g, ' ');
+        }
+      }
+      if (byCol.filter(Boolean).length >= 2) return byCol;
+    }
+  }
+  return colClass.columns.map((c) => (c.headerText ?? '').trim().toLowerCase().replace(/\s+/g, ' '));
+}
+
+function canInheritCrossPageFamily(
+  prev: CrossPageContinuationTableContext | null,
+  table: TableRegion,
+  colClass: TableClassificationResult,
+  input: OrchestratorInput,
+  pageItems: PdfTextItem[],
+  consumedIndices: Set<number>,
+): boolean {
+  if (!prev) return false;
+  if (table.tableIndex !== 0) return false;
+  if (prev.sourcePage !== input.page - 1) return false;
+  if (table.rows.length === 0) return false;
+
+  const hasOwnHeadingOrBanner = input.rows.some(
+    (r) =>
+      r.role === 'section_heading' ||
+      (r.role as string) === 'section_header' ||
+      r.role === 'banner',
+  );
+  if (hasOwnHeadingOrBanner) return false;
+
+  const firstRowTop = table.rows[0]!.top;
+  const hasUnconsumedHeadingAbove = pageItems.some((it) => {
+    if (consumedIndices.has(it.index) || it.top >= firstRowTop) return false;
+    const trimmed = it.text.trim();
+    if (!trimmed) return false;
+    if (/^(?:page\s*\d+(?:\s*of\s*\d+)?|\d+)$/i.test(trimmed)) return false;
+    return true;
+  });
+  if (hasUnconsumedHeadingAbove) return false;
+
+  const currSig = normalizeTableHeaderSignature(table, colClass);
+  const currRoles = colClass.columns.map((c) => c.role);
+  if (table.headerRowIndices.length > 0) {
+    const nonEmptyCount = currSig.filter(Boolean).length;
+    if (nonEmptyCount < 2 || currSig.length !== prev.headerSignature.length) return false;
+    return currSig.every((h, idx) => h === prev.headerSignature[idx]);
+  }
+
+  return (
+    currRoles.length > 0 &&
+    currRoles.length === prev.columnRoles.length &&
+    currRoles.every((role, idx) => role === prev.columnRoles[idx])
+  );
+}
+
 export function mapOrchestratorOutputToProducts(
   out: EntityAssemblyOrchestratorOutput,
   input: OrchestratorInput,
-  context?: { documentHash?: string; inheritedConditionContext?: InheritedConditionContext | null },
+  context?: {
+    documentHash?: string;
+    inheritedConditionContext?: InheritedConditionContext | null;
+    inheritedContinuationFamily?: InheritedContinuationFamilyContext | null;
+  },
 ): {
   products: ExtractedProduct[];
   provisionalRecords: DownstreamProvisionalRecord[];
@@ -1743,10 +1824,41 @@ export function mapOrchestratorOutputToProducts(
       legrandFamilySpecs,
       bannerSpecs,
     );
+    let finalProduct = builtProduct;
+    if (
+      finalProduct.productFamily === null &&
+      context?.inheritedContinuationFamily
+    ) {
+      const inh = context.inheritedContinuationFamily;
+      const hasFamilySource = finalProduct.sources.some((s) => s.key === 'product_family');
+      const familySource: ExtractedField = {
+        key: 'product_family',
+        label: 'Product family',
+        group: 'identification',
+        dataType: 'string',
+        value: inh.productFamily,
+        rawValue: inh.productFamily,
+        unit: null,
+        confidence: 0.8,
+        locator: finalProduct.locator,
+        sourceContext: `${inh.productFamily} [continued from p.${inh.sourcePage} ${inh.sourceTableId}]`.slice(0, 800),
+      };
+      const isPlaceholder =
+        finalProduct.name === `Product ${rawSku}` &&
+        finalProduct.nameResolutionStatus === 'placeholder_sku';
+      finalProduct = {
+        ...finalProduct,
+        productFamily: inh.productFamily,
+        name: isPlaceholder ? inh.productFamily : finalProduct.name,
+        nameResolutionStatus: isPlaceholder ? 'family_fallback' : finalProduct.nameResolutionStatus,
+        sources: hasFamilySource ? finalProduct.sources : [...finalProduct.sources, familySource],
+      };
+    }
+
     // Only fall back to a qualifying descriptive table_header when no stronger family or row-level name exists.
     if (
       (!familyText || isNonDescriptiveNameCandidate(familyText)) &&
-      builtProduct.name === `Product ${rawSku}`
+      finalProduct.name === `Product ${rawSku}`
     ) {
       const descriptiveHeader = extractDescriptiveTableHeaderFallback(input.rows, anchorRow, colClassByIdx, input.tableId);
       const isSeriesRatingBanner = descriptiveHeader
@@ -1776,7 +1888,7 @@ export function mapOrchestratorOutputToProducts(
         continue;
       }
     }
-    products.push(builtProduct);
+    products.push(finalProduct);
   }
 
   return { products, provisionalRecords, rejectedSkuRecords, rejectedByRowId };
@@ -2032,6 +2144,8 @@ export async function runPdfEntityAssembly(buffer: Buffer): Promise<PdfEntityAss
     MIXED_FAIL_CLOSED: 0,
   };
 
+  let prevPageTableContext: CrossPageContinuationTableContext | null = null;
+
   for (const pageGeom of pageGeometries) {
     const fullLines = buildLinesFromItems(pageGeom.items);
     pageTexts.push({ page: pageGeom.page, text: fullLines.join('\n') });
@@ -2041,6 +2155,7 @@ export async function runPdfEntityAssembly(buffer: Buffer): Promise<PdfEntityAss
     const pageConsumedIndices = new Set<number>();
     const priorHeaderedTables: PriorHeaderedTableInfo[] = [];
     let priorTable: { tableId: string; table: TableRegion } | null = null;
+    let pageLastTableContext: CrossPageContinuationTableContext | null = null;
 
     for (const table of tables) {
       tableCount++;
@@ -2073,6 +2188,8 @@ export async function runPdfEntityAssembly(buffer: Buffer): Promise<PdfEntityAss
         if (colClass.exclusionReason) {
           warnings.push(`[${input.tableId}] ${colClass.exclusionReason}`);
         }
+        prevPageTableContext = null;
+        pageLastTableContext = null;
         continue;
       }
 
@@ -2088,6 +2205,23 @@ export async function runPdfEntityAssembly(buffer: Buffer): Promise<PdfEntityAss
           row: inheritedConditionContext.row,
         };
       }
+
+      const inheritedContinuationFamily = canInheritCrossPageFamily(
+        prevPageTableContext,
+        table,
+        colClass,
+        input,
+        pageGeom.items,
+        pageConsumedIndices,
+      )
+        ? {
+            productFamily: prevPageTableContext!.productFamily,
+            sourcePage: prevPageTableContext!.sourcePage,
+            sourceTableId: prevPageTableContext!.sourceTableId,
+          }
+        : null;
+      // Only the first table on a page may inherit from the previous page.
+      prevPageTableContext = null;
 
       const out = orchestrateEntityAssembly(input);
       rowsSeen += out.metrics.inputRowCount;
@@ -2108,8 +2242,24 @@ export async function runPdfEntityAssembly(buffer: Buffer): Promise<PdfEntityAss
       const mapped = mapOrchestratorOutputToProducts(out, input, {
         documentHash,
         inheritedConditionContext,
+        inheritedContinuationFamily,
       });
       products.push(...mapped.products);
+
+      const distinctFamilies = new Set(
+        mapped.products.map((p) => p.productFamily).filter((f): f is string => Boolean(f)),
+      );
+      if (mapped.products.length > 0 && distinctFamilies.size === 1) {
+        pageLastTableContext = {
+          productFamily: [...distinctFamilies][0]!,
+          sourcePage: pageGeom.page,
+          sourceTableId: input.tableId,
+          headerSignature: normalizeTableHeaderSignature(table, colClass),
+          columnRoles: colClass.columns.map((c) => c.role),
+        };
+      } else {
+        pageLastTableContext = null;
+      }
       provisionalSkuLessRecords.push(...mapped.provisionalRecords);
       rejectedSkuRecords.push(...mapped.rejectedSkuRecords);
       const provisionalRowIds = new Set(mapped.provisionalRecords.map((p) => p.rowId));
@@ -2156,6 +2306,7 @@ export async function runPdfEntityAssembly(buffer: Buffer): Promise<PdfEntityAss
     const unconsumedItems = pageGeom.items.filter((it) => !pageConsumedIndices.has(it.index));
     const narrativeLines = buildLinesFromItems(unconsumedItems);
     unconsumedNarrativePages.push({ page: pageGeom.page, lines: narrativeLines });
+    prevPageTableContext = tables.length > 0 ? pageLastTableContext : null;
   }
 
   return {

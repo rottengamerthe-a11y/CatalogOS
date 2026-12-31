@@ -1548,4 +1548,35 @@ describe('Phase 2.16.2-R2-B: Passthrough SKU Recovery', () => {
     });
     expect(typeHeaderOut.acceptedEntities.map((e) => e.explicitSku)).toEqual(['EZC100B3020', 'EZC250N3125']);
   });
+
+  it('Phase 3.61: excludes multi-device motor-coordination tables without suppressing single-product selection tables', () => {
+    const cols = [
+      mkCol(0, 'Motor kW', 'specification'),
+      mkCol(1, 'Motor FLC', 'specification'),
+      mkCol(2, 'Circuit breaker', 'unknown'),
+      mkCol(3, 'Contactor', 'unknown'),
+      mkCol(4, 'Thermal overload relay', 'unknown'),
+    ];
+    const rows: OrchestratorInputRow[] = [
+      { ...mkRow(0, 'table_header', [{ col: 0, text: 'Motor kW' }, { col: 1, text: 'Motor FLC' }, { col: 2, text: 'Circuit breaker' }, { col: 3, text: 'Contactor' }, { col: 4, text: 'Thermal overload relay' }]), isHeaderCandidate: true },
+      mkRow(1, 'data', [{ col: 0, text: '4 kW' }, { col: 1, text: '8.5 A' }, { col: 2, text: 'EZC100N3015' }, { col: 3, text: 'LC1D09' }, { col: 4, text: 'LRD14' }]),
+      mkRow(2, 'data', [{ col: 0, text: '7.5 kW' }, { col: 1, text: '15.2 A' }, { col: 2, text: 'EZC100N3025' }, { col: 3, text: 'LC1D18' }, { col: 4, text: 'LRD21' }]),
+    ];
+    const coordOut = orchestrateEntityAssembly(mkInput(cols, rows));
+    expect(coordOut.acceptedEntities).toHaveLength(0);
+    expect(coordOut.rowOutcomes.every((r) => r.reasonCode === 'NON_PRODUCT_MOTOR_COORDINATION_TABLE')).toBe(true);
+
+    // Legitimate single-product selection table with Catalog No. and Motor kW must NOT be excluded
+    const legitCols = [
+      mkCol(0, 'Motor kW', 'specification'),
+      mkCol(1, 'Catalog No.', 'unknown'),
+      mkCol(2, 'Circuit breaker', 'unknown'),
+    ];
+    const legitRows: OrchestratorInputRow[] = [
+      { ...mkRow(0, 'table_header', [{ col: 0, text: 'Motor kW' }, { col: 1, text: 'Catalog No.' }, { col: 2, text: 'Circuit breaker' }]), isHeaderCandidate: true },
+      mkRow(1, 'data', [{ col: 0, text: '4 kW' }, { col: 1, text: 'AX-100-3P' }, { col: 2, text: 'ApexLine 100A' }]),
+    ];
+    const legitOut = orchestrateEntityAssembly(mkInput(legitCols, legitRows));
+    expect(legitOut.acceptedEntities.map((e) => e.explicitSku)).toEqual(['AX-100-3P']);
+  });
 });

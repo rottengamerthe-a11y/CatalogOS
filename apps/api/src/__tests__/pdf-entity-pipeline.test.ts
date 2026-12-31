@@ -3501,4 +3501,103 @@ describe('Phase 2.18.8 pre-assembly SKU fail-closed audit', () => {
     expect(legFeatMapped.products[0]!.name).toBe('Features thermal-magnetic trip unit');
     expect(legFeatMapped.products[0]!.nameResolutionStatus).toBe('source_name');
   });
+
+  it('Phase 3.63: inherits product-family across consecutive continuation pages and resets at boundaries', async () => {
+    // 1. Three consecutive continuation pages, followed by a second unrelated table on page 3
+    const threePagePdf = makePositionedPdf([
+      [
+        { x: 50, y: 740, text: 'ApexCompact Series MCCB', fontSize: 13 },
+        { x: 50, y: 700, text: 'Catalog No' },
+        { x: 180, y: 700, text: 'Description' },
+        { x: 380, y: 700, text: 'Current' },
+        { x: 50, y: 675, text: 'AXC-125' },
+        { x: 180, y: 675, text: 'ApexCompact 125A breaker' },
+        { x: 380, y: 675, text: '125 A' },
+      ],
+      [
+        { x: 50, y: 700, text: 'Catalog No' },
+        { x: 180, y: 700, text: 'Description' },
+        { x: 380, y: 700, text: 'Current' },
+        { x: 50, y: 675, text: 'AXC-250' },
+        { x: 180, y: 675, text: 'ApexCompact 250A breaker' },
+        { x: 380, y: 675, text: '250 A' },
+      ],
+      [
+        { x: 50, y: 700, text: 'Catalog No' },
+        { x: 180, y: 700, text: 'Description' },
+        { x: 380, y: 700, text: 'Current' },
+        { x: 50, y: 675, text: 'AXC-400' },
+        { x: 180, y: 675, text: 'ApexCompact 400A breaker' },
+        { x: 380, y: 675, text: '400 A' },
+        // Second unrelated table on page 3 without its own family heading
+        { x: 50, y: 550, text: 'Catalog No' },
+        { x: 180, y: 550, text: 'Description' },
+        { x: 380, y: 550, text: 'Current' },
+        { x: 50, y: 525, text: 'UNR-10' },
+        { x: 180, y: 525, text: 'Unrelated auxiliary block' },
+        { x: 380, y: 525, text: '10 A' },
+      ],
+    ]);
+
+    const res3 = await runPdfEntityAssembly(threePagePdf);
+    const bySku3 = new Map(res3.products.map((p) => [p.sku, p]));
+    expect(bySku3.get('AXC-125')?.productFamily).toBe('ApexCompact Series MCCB');
+    expect(bySku3.get('AXC-250')?.productFamily).toBe('ApexCompact Series MCCB');
+    expect(bySku3.get('AXC-250')?.locator.page).toBe(2);
+    expect(bySku3.get('AXC-400')?.productFamily).toBe('ApexCompact Series MCCB');
+    expect(bySku3.get('AXC-400')?.locator.page).toBe(3);
+    expect(bySku3.get('UNR-10')?.productFamily).toBeNull();
+
+    // 2. Family change between pages (page 2 has its own family heading) -> resets to new family
+    const familyChangePdf = makePositionedPdf([
+      [
+        { x: 50, y: 740, text: 'Series Alpha Breakers', fontSize: 13 },
+        { x: 50, y: 700, text: 'Catalog No' },
+        { x: 180, y: 700, text: 'Description' },
+        { x: 380, y: 700, text: 'Current' },
+        { x: 50, y: 675, text: 'ALP-100' },
+        { x: 180, y: 675, text: 'Alpha 100A' },
+        { x: 380, y: 675, text: '100 A' },
+      ],
+      [
+        { x: 50, y: 740, text: 'Series Beta Switches', fontSize: 13 },
+        { x: 50, y: 700, text: 'Catalog No' },
+        { x: 180, y: 700, text: 'Description' },
+        { x: 380, y: 700, text: 'Current' },
+        { x: 50, y: 675, text: 'BET-200' },
+        { x: 180, y: 675, text: 'Beta 200A' },
+        { x: 380, y: 675, text: '200 A' },
+      ],
+    ]);
+    const resChange = await runPdfEntityAssembly(familyChangePdf);
+    const bySkuChange = new Map(resChange.products.map((p) => [p.sku, p]));
+    expect(bySkuChange.get('ALP-100')?.productFamily).toBe('Series Alpha Breakers');
+    expect(bySkuChange.get('BET-200')?.productFamily).toBe('Series Beta Switches');
+
+    // 3. Intervening narrative-only page breaks continuation evidence -> no inheritance on page 3
+    const gapPagePdf = makePositionedPdf([
+      [
+        { x: 50, y: 740, text: 'Series Alpha Breakers', fontSize: 13 },
+        { x: 50, y: 700, text: 'Catalog No' },
+        { x: 180, y: 700, text: 'Description' },
+        { x: 380, y: 700, text: 'Current' },
+        { x: 50, y: 675, text: 'ALP-100' },
+        { x: 180, y: 675, text: 'Alpha 100A' },
+        { x: 380, y: 675, text: '100 A' },
+      ],
+      [{ x: 50, y: 700, text: 'General installation notes and safety warnings.' }],
+      [
+        { x: 50, y: 700, text: 'Catalog No' },
+        { x: 180, y: 700, text: 'Description' },
+        { x: 380, y: 700, text: 'Current' },
+        { x: 50, y: 675, text: 'UNK-300' },
+        { x: 180, y: 675, text: 'Standalone 300A unit' },
+        { x: 380, y: 675, text: '300 A' },
+      ],
+    ]);
+    const resGap = await runPdfEntityAssembly(gapPagePdf);
+    const bySkuGap = new Map(resGap.products.map((p) => [p.sku, p]));
+    expect(bySkuGap.get('ALP-100')?.productFamily).toBe('Series Alpha Breakers');
+    expect(bySkuGap.get('UNK-300')?.productFamily).toBeNull();
+  });
 });
