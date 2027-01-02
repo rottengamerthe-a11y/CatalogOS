@@ -8,6 +8,7 @@ COPY packages/shared/package.json packages/shared/package.json
 
 RUN npm ci
 
+COPY tsconfig*.json ./
 COPY packages/shared packages/shared
 COPY apps/web apps/web
 
@@ -23,6 +24,7 @@ COPY packages/shared/package.json packages/shared/package.json
 
 RUN npm ci --omit=dev && npm cache clean --force
 
+COPY tsconfig*.json ./
 COPY packages/shared packages/shared
 COPY apps/api apps/api
 COPY supabase/migrations supabase/migrations
