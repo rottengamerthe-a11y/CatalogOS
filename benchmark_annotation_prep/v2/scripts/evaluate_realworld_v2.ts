@@ -493,7 +493,9 @@ async function main() {
     },
   };
 
-  const outDir = path.join(v2Root, 'eval', 'baseline_721528a');
+  const outDirFlagIdx = process.argv.indexOf('--out-dir');
+  const outDirArg = outDirFlagIdx >= 0 && process.argv[outDirFlagIdx + 1] ? process.argv[outDirFlagIdx + 1]! : null;
+  const outDir = outDirArg ? path.resolve(repoRoot, outDirArg) : path.join(v2Root, 'eval', 'baseline_721528a');
   fs.mkdirSync(outDir, { recursive: true });
   fs.writeFileSync(path.join(outDir, 'baseline_report.json'), JSON.stringify(report, null, 2) + '\n', 'utf8');
 

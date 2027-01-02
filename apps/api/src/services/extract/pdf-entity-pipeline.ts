@@ -12,6 +12,11 @@ import {
   extractLegrandTableFamilySpecs,
   type LegrandTableFamilySpecs,
 } from './legrand-family-specs.js';
+import {
+  extractCleanProductFamily,
+  findNearestPrecedingSeriesHeading,
+  isGenericProductCategoryNoun,
+} from './product-family.js';
 import type { PdfPage } from './pdf.js';
 import { readPdfGeometry, type PdfPageGeometry, type PdfTextItem } from './pdf-geometry.js';
 import { reconstructPageTables, type TableRegion } from './pdf-tables-geometry.js';
@@ -129,7 +134,12 @@ export function adaptTableRegionToOrchestratorInput(
     }
   }
 
-  const firstRowMaxY = table.rows.length > 0 ? (table.rows[0]?.bbox?.[3] ?? null) : null;
+  const firstDataRow = table.rows.find((r) => {
+    const role = roleByRow.get(r.rowIndex);
+    if (role === 'data') return true;
+    return r.cells.some((c) => isStrongPartNumberToken(c.text.trim()));
+  });
+  const firstDataRowMaxY = firstDataRow?.bbox?.[3] ?? (table.rows.length > 0 ? (table.rows[0]?.bbox?.[3] ?? null) : null);
   const CAD_BANNER_RE = /^(?:C?DB|CPB|PB)\d+[a-z0-9.]*$/i;
   const BULLET_OR_FOOTNOTE_RE = /^(?:[•\-\*†‡#]|(?:\(\s*(?:\*|\d+|[a-z])\s*\))|\[\s*(?:\*|\d+|[a-z])\s*\])/i;
   const tableAlreadyHasCatNosOrBanner = table.rows.slice(0, 3).some((r) => {
@@ -144,9 +154,9 @@ export function adaptTableRegionToOrchestratorInput(
           const txt = b.text.trim();
           const bMaxY = b.bbox?.[3] ?? null;
           return (
-            firstRowMaxY !== null &&
+            firstDataRowMaxY !== null &&
             bMaxY !== null &&
-            bMaxY > firstRowMaxY &&
+            bMaxY > firstDataRowMaxY &&
             !CAD_BANNER_RE.test(txt) &&
             !BULLET_OR_FOOTNOTE_RE.test(txt)
           );
@@ -1087,7 +1097,10 @@ export function extractAttributeConditions(
   cellText: string,
 ): { conditions: Record<string, string> | null; conditionSignature: string } {
   const cond: Record<string, string> = {};
-  const sources = [headerText, cellText, sectionContextText ?? ''].filter(Boolean);
+  // Nominal rated current (`current`) must NOT inherit banner-level {voltage, poles, configuration}
+  // qualifiers unless explicitly stated on the column header or cell itself.
+  const includeSectionContext = attributeKey !== 'current';
+  const sources = [headerText, cellText, includeSectionContext ? (sectionContextText ?? '') : ''].filter(Boolean);
 
   for (const src of sources) {
     if (!cond.voltage && attributeKey !== 'voltage') {
@@ -1098,7 +1111,7 @@ export function extractAttributeConditions(
       const m = src.match(COND_FREQUENCY_RE);
       if (m) cond.frequency = m[1]!.replace(/\s+/g, ' ').trim();
     }
-    if (!cond.poles && attributeKey !== 'poles' && attributeKey !== 'protected_poles') {
+    if (!cond.poles && attributeKey !== 'poles' && attributeKey !== 'protected_poles' && attributeKey !== 'current') {
       const m = src.match(COND_POLES_RE);
       if (m) cond.poles = m[1]!.replace(/\s+/g, '').toUpperCase();
     }
@@ -1106,7 +1119,7 @@ export function extractAttributeConditions(
       const m = src.match(COND_CURRENT_TYPE_RE);
       if (m) cond.currentType = m[1]!.toUpperCase();
     }
-    if (!cond.configuration) {
+    if (!cond.configuration && attributeKey !== 'current') {
       const brk = src.match(COND_BREAK_CONFIG_RE);
       const trip = src.match(COND_TRIP_CONFIG_RE);
       if (brk) cond.configuration = brk[1]!;
@@ -1136,6 +1149,7 @@ function buildEntityExtractedProduct(
   inheritedConditionContext?: InheritedConditionContext | null,
   legrandFamilySpecs?: LegrandTableFamilySpecs | null,
   bannerSpecs?: TableBannerSpecs | null,
+  pageHeaderSeries?: string | null,
 ): ExtractedProduct {
   const fieldsByKey = new Map<string, ExtractedField>();
   const extraFields: ExtractedField[] = [];
@@ -1171,23 +1185,21 @@ function buildEntityExtractedProduct(
     }
   }
 
-  // Emit `poles` only from verified single-pole SKU-column header provenance (1P–4P).
+  // Emit `poles` only from verified single-pole SKU-column header provenance (1P–4P),
+  // preserving full verbatim pole+trip token (e.g. "1P 1t", "4P 3t") in rawValue.
   if (
     skuProvenance.validationStatus === 'verified_sku_column' &&
     skuProvenance.columnIndex !== null &&
     skuProvenance.headerEvidence &&
     !fieldsByKey.has('poles')
   ) {
-    const headerTokens = skuProvenance.headerEvidence.trim().split(/\s+/);
-    const poleTokens =
-      headerTokens.length <= 4
-        ? headerTokens.filter((t) => /^([1-4]P)$/i.test(t)).map((t) => t.toUpperCase())
-        : [];
-    const uniquePoleTokens = Array.from(new Set(poleTokens));
+    const headerTrimmed = skuProvenance.headerEvidence.trim();
+    const standaloneVariantMatch = headerTrimmed.match(
+      /^\(?\s*([1-4])\s*(?:p|pole|poles)(?:\s+([1-4])\s*(?:t|trip|d|elements?))?\s*\)?$/i,
+    );
     const polesDef = ATTRIBUTE_BY_KEY['poles'];
-    if (uniquePoleTokens.length === 1 && polesDef) {
-      const rawPole = uniquePoleTokens[0]!;
-      const parsedPole = parseValue(polesDef, rawPole);
+    if (standaloneVariantMatch && polesDef) {
+      const parsedPole = parseValue(polesDef, `${standaloneVariantMatch[1]!}P`);
       if (parsedPole.value) {
         fieldsByKey.set('poles', {
           key: 'poles',
@@ -1196,12 +1208,38 @@ function buildEntityExtractedProduct(
           unit: parsedPole.unit,
           dataType: polesDef.dataType,
           value: parsedPole.value,
-          rawValue: rawPole,
+          rawValue: headerTrimmed,
           sourceContext: clampContext(combinedRawContext, 800),
           confidence: Math.min(0.9, parsedPole.confidence),
           locator,
           extractionMethod: 'deterministic',
         });
+      }
+    } else {
+      const headerTokens = headerTrimmed.split(/\s+/);
+      const poleTokens =
+        headerTokens.length <= 4
+          ? headerTokens.filter((t) => /^([1-4]P)$/i.test(t)).map((t) => t.toUpperCase())
+          : [];
+      const uniquePoleTokens = Array.from(new Set(poleTokens));
+      if (uniquePoleTokens.length === 1 && polesDef) {
+        const rawPole = uniquePoleTokens[0]!;
+        const parsedPole = parseValue(polesDef, rawPole);
+        if (parsedPole.value) {
+          fieldsByKey.set('poles', {
+            key: 'poles',
+            label: polesDef.label,
+            group: polesDef.group,
+            unit: parsedPole.unit,
+            dataType: polesDef.dataType,
+            value: parsedPole.value,
+            rawValue: rawPole,
+            sourceContext: clampContext(combinedRawContext, 800),
+            confidence: Math.min(0.9, parsedPole.confidence),
+            locator,
+            extractionMethod: 'deterministic',
+          });
+        }
       }
     }
   }
@@ -1335,9 +1373,16 @@ function buildEntityExtractedProduct(
           skuProvenance.columnIndex,
           colClassByIdx,
         );
+        const conditionHeaderInput =
+          def.key === 'current'
+            ? headerTextsForCol
+                .filter((h) => !/\bkA\b/i.test(h) && h.trim() !== (familyText ?? '').trim())
+                .map((h) => (/\bkA\b/i.test(h) && /\bratings?$/i.test(h.trim()) ? 'Rating' : h))
+                .join(' ')
+            : headerTextsForCol.join(' ');
         const { conditions, conditionSignature } = extractAttributeConditions(
           def.key,
-          headerTextsForCol.join(' '),
+          conditionHeaderInput,
           [familyText, inheritedConditionContext?.text].filter(Boolean).join(' ') || null,
           mergedText,
         );
@@ -1442,8 +1487,18 @@ function buildEntityExtractedProduct(
     sameTableHeaderFamily && !isNonDescriptiveNameCandidate(sameTableHeaderFamily)
       ? sameTableHeaderFamily
       : null;
-  const resolvedFamily = validCleanFamily ?? validHeaderFamily;
-  const rawFamilySource = validCleanFamily ? familyText : validHeaderFamily;
+  const rawFamilyCandidate = validCleanFamily ?? validHeaderFamily ?? inheritedConditionContext?.text?.trim() ?? null;
+  let resolvedFamily = rawFamilyCandidate ? extractCleanProductFamily(rawFamilyCandidate) : null;
+  let rawFamilySource = validCleanFamily ? familyText : (validHeaderFamily ?? rawFamilyCandidate);
+  if (
+    resolvedFamily &&
+    isGenericProductCategoryNoun(resolvedFamily) &&
+    pageHeaderSeries &&
+    !isGenericProductCategoryNoun(pageHeaderSeries)
+  ) {
+    resolvedFamily = pageHeaderSeries;
+    rawFamilySource = rawFamilySource ?? pageHeaderSeries;
+  }
 
   const fullDesc = descParts.join(' — ').trim();
   const safeNameSource = fullDesc && !isNonDescriptiveNameCandidate(fullDesc) ? fullDesc : '';
@@ -1651,6 +1706,7 @@ export function mapOrchestratorOutputToProducts(
     documentHash?: string;
     inheritedConditionContext?: InheritedConditionContext | null;
     inheritedContinuationFamily?: InheritedContinuationFamilyContext | null;
+    pageHeaderSeries?: string | null;
   },
 ): {
   products: ExtractedProduct[];
@@ -1823,6 +1879,7 @@ export function mapOrchestratorOutputToProducts(
       context?.inheritedConditionContext ?? null,
       legrandFamilySpecs,
       bannerSpecs,
+      context?.pageHeaderSeries ?? null,
     );
     let finalProduct = builtProduct;
     if (
@@ -2156,6 +2213,7 @@ export async function runPdfEntityAssembly(buffer: Buffer): Promise<PdfEntityAss
     const priorHeaderedTables: PriorHeaderedTableInfo[] = [];
     let priorTable: { tableId: string; table: TableRegion } | null = null;
     let pageLastTableContext: CrossPageContinuationTableContext | null = null;
+    let prevProductTableBottom = -Infinity;
 
     for (const table of tables) {
       tableCount++;
@@ -2239,11 +2297,20 @@ export async function runPdfEntityAssembly(buffer: Buffer): Promise<PdfEntityAss
         sheetRows[input.tableId] = input.rows.length;
       }
 
+      const tablePrecedingSeries = findNearestPrecedingSeriesHeading(
+        pageGeom.items.filter((it) => !pageConsumedIndices.has(it.index)),
+        table.top,
+        prevProductTableBottom,
+      );
       const mapped = mapOrchestratorOutputToProducts(out, input, {
         documentHash,
         inheritedConditionContext,
         inheritedContinuationFamily,
+        pageHeaderSeries: tablePrecedingSeries,
       });
+      if (mapped.products.length > 0) {
+        prevProductTableBottom = table.bottom;
+      }
       products.push(...mapped.products);
 
       const distinctFamilies = new Set(

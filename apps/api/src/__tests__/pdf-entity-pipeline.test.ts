@@ -1250,7 +1250,7 @@ describe('Phase 2.18.7 — Condition-Scoped Attribute Extraction and Preservatio
     expect(bcs.some((b) => b.conditionSignature === 'configuration=Icu|currentType=AC|frequency=50/60 Hz|voltage=480 V')).toBe(true);
 
     const cur = p1.attributes.find((a) => a.key === 'current')!;
-    expect(cur.conditions).toEqual({ voltage: '400/415 V', poles: '3P', configuration: '3P 3t' });
+    expect(cur.conditions).toEqual({ voltage: '400/415 V' });
 
     const p2 = products.find((p) => p.sku === 'LV429386')!;
     const volt = p2.attributes.find((a) => a.key === 'voltage')!;
@@ -1585,7 +1585,7 @@ describe('Phase 2.18.7.2 bounded parent header association', () => {
       ]);
     const { products } = mapOrchestratorOutputToProducts(out, input);
     const p = products[0]!;
-    expect(p.attributes.find((a) => a.key === 'current')?.conditionSignature).toBe('poles=3P');
+    expect(p.attributes.find((a) => a.key === 'current')?.conditionSignature).toBe('');
     expect(p.attributes.find((a) => a.key === 'breaking_capacity')?.conditionSignature).toBe('voltage=380/415 V');
     expect(p.attributes.find((a) => a.key === 'voltage')?.conditionSignature).toBe('frequency=50/60 Hz');
   });
@@ -3360,9 +3360,12 @@ describe('Phase 2.18.8 pre-assembly SKU fail-closed audit', () => {
     expect(schMapped.products).toHaveLength(1);
     expect(schMapped.products[0]!.name).toBe('Product EZC100B3015');
     expect(schMapped.products[0]!.category).toBeNull();
-    expect(schMapped.products[0]!.productFamily).toBe('EasyPact EZC100B 3P 7.5 kA 400/415 V');
+    expect(schMapped.products[0]!.productFamily).toBe('EasyPact EZC100B');
     expect(schMapped.products[0]!.nameResolutionStatus).toBe('placeholder_sku');
     expect(schMapped.products[0]!.sources.find((s) => s.key === 'product_family')?.value).toBe(
+      'EasyPact EZC100B',
+    );
+    expect(schMapped.products[0]!.sources.find((s) => s.key === 'product_family')?.rawValue).toBe(
       'EasyPact EZC100B 3P 7.5 kA 400/415 V',
     );
     expect(schMapped.products[0]!.attributes.some((a) => a.key === 'product_family')).toBe(false);
