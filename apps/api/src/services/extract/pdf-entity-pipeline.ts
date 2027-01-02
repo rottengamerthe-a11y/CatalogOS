@@ -17,6 +17,7 @@ import {
   findNearestPrecedingSeriesHeading,
   isGenericProductCategoryNoun,
 } from './product-family.js';
+import { buildInlineRefAccessoryDetails } from './inline-ref-accessories.js';
 import type { PdfPage } from './pdf.js';
 import { readPdfGeometry, type PdfPageGeometry, type PdfTextItem } from './pdf-geometry.js';
 import { reconstructPageTables, type TableRegion } from './pdf-tables-geometry.js';
@@ -1738,9 +1739,15 @@ export function mapOrchestratorOutputToProducts(
     }
   }
   const familyAnchorRowIdByAnchorId = new Map<string, string>();
+  const inlineRefEntityKeys = new Set<string>();
   for (const outcome of out.rowOutcomes ?? []) {
     if (outcome.parentAnchorOrFamilyId && outcome.participatingRowIds?.[0]) {
       familyAnchorRowIdByAnchorId.set(outcome.parentAnchorOrFamilyId, outcome.participatingRowIds[0]);
+    }
+    if (outcome.reasonCode === 'PASSTHROUGH_INLINE_REF_SKU') {
+      for (const s of outcome.explicitSkus ?? []) {
+        inlineRefEntityKeys.add(`${outcome.rowId}::${s.trim()}`);
+      }
     }
   }
 
@@ -1833,6 +1840,70 @@ export function mapOrchestratorOutputToProducts(
     }
 
     const anchorRow = contributingRows[0]!;
+    if (inlineRefEntityKeys.has(`${entity.anchorRowId}::${rawSku}`)) {
+      const { name, attributes, evidenceContext } = buildInlineRefAccessoryDetails(
+        rawSku,
+        anchorRow,
+        skuColIdx ?? 0,
+        input.rows,
+        input.page,
+        input.tableId,
+      );
+      const locator = { page: input.page, sheet: input.tableId, row: anchorRow.rowIndex + 1 };
+      const skuDef = ATTRIBUTE_BY_KEY['sku'];
+      const nameDef = ATTRIBUTE_BY_KEY['name'];
+      const sources: ExtractedField[] = [];
+      if (skuDef) {
+        sources.push({
+          key: 'sku',
+          label: skuDef.label,
+          group: skuDef.group,
+          unit: null,
+          dataType: skuDef.dataType,
+          value: rawSku,
+          rawValue: rawSku,
+          sourceContext: evidenceContext,
+          confidence: 0.9,
+          locator,
+          extractionMethod: 'deterministic',
+        });
+      }
+      if (nameDef) {
+        sources.push({
+          key: 'name',
+          label: nameDef.label,
+          group: nameDef.group,
+          unit: null,
+          dataType: nameDef.dataType,
+          value: name,
+          rawValue: name,
+          sourceContext: evidenceContext,
+          confidence: 0.85,
+          locator,
+          extractionMethod: 'deterministic',
+        });
+      }
+      sources.push(...attributes);
+      products.push({
+        sku: rawSku,
+        name,
+        description: name,
+        brand: null,
+        category: null,
+        productFamily: null,
+        nameResolutionStatus: 'source_name',
+        attributes,
+        sources,
+        confidence: 0.88,
+        locator,
+        warnings: [],
+        extractionMethod: 'deterministic',
+        anchorRowId: entity.anchorRowId,
+        skuProvenance: skuProv,
+      });
+      continue;
+    }
+
     const resolvedFamilyAnchorRowId = entity.familyAnchorId
       ? (familyAnchorRowIdByRowAndSku.get(`${entity.anchorRowId}::${rawSku}`) ??
          familyAnchorRowIdByAnchorId.get(entity.familyAnchorId) ??
