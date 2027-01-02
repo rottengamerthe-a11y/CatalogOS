@@ -1,0 +1,108 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CatalogOS Real-World Blind Annotation Schema (Phase 3.68)",
+  "version": "1.0.0",
+  "description": "Page-level blind ground-truth annotation schema for industrial manufacturer PDFs. Annotators must derive all values strictly from the source PDF page without viewing CatalogOS extractor predictions.",
+  "record_statuses": [
+    "CONFIRMED",
+    "AMBIGUOUS_EXCLUDED",
+    "NO_PRODUCT_RECORD",
+    "NOT_ANNOTATED"
+  ],
+  "missing_value_convention": {
+    "json": null,
+    "csv": ""
+  },
+  "normalization_rules": {
+    "sku": "Exact catalogue/part number as printed on the page, trimmed of leading/trailing whitespace, preserving internal spacing or hyphens as printed (note any spacing variants in notes).",
+    "product_family": "Exact product series/family name printed in the section/table/banner context (e.g., 'EasyPact EZC100N', 'DPX3 250'), or null if not stated on the page.",
+    "rated_current_a": "Numeric value or exact printed rating with unit normalized to 'A' (e.g., '15 A', '100 A') or null if not applicable.",
+    "poles": "Normalized pole count string as printed (e.g., '1P', '2P', '3P', '4P') or null if not applicable.",
+    "breaking_capacity_ka": "Breaking capacity with unit (e.g., '18 kA @ 220/240 V', '36 kA @ 400/415 V') or null if not applicable.",
+    "voltage_rating": "Rated operational voltage with unit (e.g., '220/240 V', '400/415 V') or null if not applicable.",
+    "trip_unit": "Trip unit type/description as printed (e.g., 'Thermal-magnetic', 'TM-D') or null if not stated."
+  },
+  "required_fields": [
+    "annotation_id",
+    "document_id",
+    "manufacturer",
+    "source_pdf_filename",
+    "source_pdf_sha256",
+    "pdf_page_index",
+    "pdf_page_number",
+    "printed_page_label",
+    "annotator_id",
+    "record_status",
+    "sku",
+    "product_name",
+    "product_family",
+    "category_or_type",
+    "rated_current_a",
+    "poles",
+    "breaking_capacity_ka",
+    "voltage_rating",
+    "trip_unit",
+    "source_quote",
+    "notes"
+  ],
+  "core_19_fields_note": "The 19 core schema fields are: annotation_id, document_id, manufacturer, source_pdf_filename, source_pdf_sha256, pdf_page_index, pdf_page_number, printed_page_label, annotator_id, record_status, sku, product_name, product_family, category_or_type, rated_current_a, poles, breaking_capacity_ka, voltage_rating, trip_unit; accompanied by source_quote and notes for traceability.",
+  "type": "array",
+  "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "annotation_id",
+      "document_id",
+      "manufacturer",
+      "source_pdf_filename",
+      "source_pdf_sha256",
+      "pdf_page_index",
+      "pdf_page_number",
+      "printed_page_label",
+      "annotator_id",
+      "record_status",
+      "sku",
+      "product_name",
+      "product_family",
+      "category_or_type",
+      "rated_current_a",
+      "poles",
+      "breaking_capacity_ka",
+      "voltage_rating",
+      "trip_unit",
+      "source_quote",
+      "notes"
+    ],
+    "properties": {
+      "annotation_id": { "type": "string", "minLength": 1 },
+      "document_id": { "type": "string", "enum": ["legrand-dpx3-250tm", "schneider-easypact-ezc"] },
+      "manufacturer": { "type": "string", "enum": ["Legrand", "Schneider Electric"] },
+      "source_pdf_filename": { "type": "string", "minLength": 1 },
+      "source_pdf_sha256": { "type": "string", "pattern": "^[A-F0-9]{64}$" },
+      "pdf_page_index": { "type": "integer", "minimum": 0 },
+      "pdf_page_number": { "type": "integer", "minimum": 1 },
+      "printed_page_label": { "type": ["string", "null"] },
+      "annotator_id": { "type": "string", "minLength": 1 },
+      "record_status": {
+        "type": "string",
+        "enum": [
+          "CONFIRMED",
+          "AMBIGUOUS_EXCLUDED",
+          "NO_PRODUCT_RECORD",
+          "NOT_ANNOTATED"
+        ]
+      },
+      "sku": { "type": ["string", "null"] },
+      "product_name": { "type": ["string", "null"] },
+      "product_family": { "type": ["string", "null"] },
+      "category_or_type": { "type": ["string", "null"] },
+      "rated_current_a": { "type": ["string", "null"] },
+      "poles": { "type": ["string", "null"] },
+      "breaking_capacity_ka": { "type": ["string", "null"] },
+      "voltage_rating": { "type": ["string", "null"] },
+      "trip_unit": { "type": ["string", "null"] },
+      "source_quote": { "type": ["string", "null"] },
+      "notes": { "type": ["string", "null"] }
+    }
+  }
+}
