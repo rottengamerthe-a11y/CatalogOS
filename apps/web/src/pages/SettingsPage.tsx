@@ -294,21 +294,8 @@ export default function SettingsPage() {
   const usagePercent = usage ? Math.round((usage.subscription.productsUsed / Math.max(1, usage.subscription.productLimit)) * 100) : 0;
 
   return (
-    <div>
-      <PageHeader
-        eyebrow="Workspace"
-        title="Settings & team"
-        description="Organization profile, roles, validation policy and the audit trail. Tenant data is isolated at the database level, not just in the interface."
-        meta={
-          <>
-            {session && <Badge tone="neutral">{session.organization.name}</Badge>}
-            <Badge tone="neutral" className="uppercase">
-              {session?.role}
-            </Badge>
-            {usage && <span className="font-mono text-2xs text-muted">{usage.subscription.plan} plan</span>}
-          </>
-        }
-      />
+    <div className="max-w-[1120px]">
+      <PageHeader title="Settings & team" />
 
       <div className="mb-3">
         <Tabs tabs={tabs} value={tab} onChange={setTab} />

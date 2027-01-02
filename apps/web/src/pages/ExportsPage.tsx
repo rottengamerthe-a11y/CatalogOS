@@ -228,18 +228,9 @@ export default function ExportsPage() {
   );
 
   return (
-    <div>
+    <div className="max-w-[1120px]">
       <PageHeader
-        eyebrow={
-          <span className="flex items-center gap-1.5">
-            <Link to={`/projects/${projectId}`} className="hover:text-accent">
-              {project?.name ?? 'Catalogue project'}
-            </Link>
-            <ChevronRight className="h-3 w-3" /> Exports
-          </span>
-        }
         title="Publishing and exports"
-        description="Generated files only contain approved products, approved attributes and approved classifications. A product with an open critical issue, an unresolved source conflict, an unapproved technical attribute or unverified attribute evidence is blocked and listed in a downloadable validation report."
         actions={
           <>
             <Button variant="secondary" icon={<Settings2 className="h-4 w-4" />} onClick={() => setTemplateOpen(true)}>

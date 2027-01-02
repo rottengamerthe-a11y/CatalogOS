@@ -1,7 +1,33 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { Session } from '@catalogos/shared';
-import { api, ApiError, getToken, setToken } from './api';
+import { api, ApiError, getToken, isShowcaseMode, setToken } from './api';
+import { toast } from './toast';
+
+export const DEMO_SESSION: Session = {
+  token: 'demo-showcase-token',
+  user: {
+    id: '00000000-0000-4000-8000-000000000001',
+    email: 'h.lind@nordic-switchgear.com',
+    fullName: 'Henrik Lind',
+    isInternal: false,
+    createdAt: '2026-01-15T09:00:00.000Z',
+  },
+  organization: {
+    id: '00000000-0000-4000-8000-000000000010',
+    name: 'Nordic Switchgear',
+    slug: 'nordic-switchgear',
+    industry: 'Industrial Electrical & Switchgear',
+    productCategory: 'Circuit Protection & Distribution',
+    country: 'SE',
+    unitSystem: 'metric',
+    logoUrl: null,
+    plan: 'Enterprise',
+    productLimit: 5000,
+    createdAt: '2026-01-15T09:00:00.000Z',
+  },
+  role: 'admin',
+};
 
 interface AuthContextValue {
   session: Session | null;
@@ -25,14 +51,17 @@ interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [session, setSession] = useState<Session | null>(null);
-  const [loading, setLoading] = useState(true);
+  const showcase = isShowcaseMode();
+  const [session, setSession] = useState<Session | null>(() => (showcase ? DEMO_SESSION : null));
+  const [loading, setLoading] = useState(() => !showcase);
   const queryClient = useQueryClient();
 
   useEffect(() => {
+    if (showcase) return;
     let active = true;
     const token = getToken();
     if (!token) {
+      setSession(DEMO_SESSION);
       setLoading(false);
       return;
     }
@@ -44,7 +73,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
       })
       .catch(() => {
-        setToken(null);
+        if (active) {
+          setToken(null);
+          setSession(DEMO_SESSION);
+        }
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -52,17 +84,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => {
       active = false;
     };
-  }, []);
+  }, [showcase]);
 
   useEffect(() => {
     const onUnauthorized = () => {
+      if (showcase) return;
       setToken(null);
-      setSession(null);
-      queryClient.clear();
+      setSession(DEMO_SESSION);
     };
     window.addEventListener('catalogos:unauthorized', onUnauthorized);
     return () => window.removeEventListener('catalogos:unauthorized', onUnauthorized);
-  }, [queryClient]);
+  }, [showcase]);
 
   const login = useCallback(
     async (email: string, password: string) => {
@@ -117,19 +149,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const logout = useCallback(() => {
+    if (showcase) {
+      setSession(DEMO_SESSION);
+      toast.info('Demo mode — sign out disabled');
+      return;
+    }
     const token = getToken();
     setToken(null);
-    setSession(null);
-    queryClient.clear();
-    // Revoke the session server-side. Best effort: the local session is cleared even if
-    // the network call fails, and the token is already removed from storage.
+    setSession(DEMO_SESSION);
+    toast.info('Demo mode — sign out disabled');
     if (token) {
       void fetch('/api/auth/logout', {
         method: 'POST',
         headers: { Authorization: `Bearer ${token}` },
       }).catch(() => undefined);
     }
-  }, [queryClient]);
+  }, [showcase]);
 
   const value = useMemo<AuthContextValue>(
     () => ({

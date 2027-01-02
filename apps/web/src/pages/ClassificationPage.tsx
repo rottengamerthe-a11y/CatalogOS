@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CheckCircle2, ChevronRight, Info, Search, Sparkles, Tags, TriangleAlert } from 'lucide-react';
+import { ChevronRight, Info, RefreshCw, Search, Tags, TriangleAlert } from 'lucide-react';
 import type { CatalogueProject, ClassificationMapping } from '@catalogos/shared';
 import { api } from '@/lib/api';
 import { cn, titleCase } from '@/lib/format';
@@ -11,8 +11,6 @@ import {
   Badge,
   Button,
   Callout,
-  Card,
-  CardHeader,
   EmptyState,
   Input,
   Modal,
@@ -20,6 +18,7 @@ import {
   Pagination,
   Progress,
   Skeleton,
+  StatBar,
 } from '@/components/ui';
 
 const PAGE_SIZE = 25;
@@ -127,108 +126,58 @@ export default function ClassificationPage() {
   return (
     <div>
       <PageHeader
-        eyebrow={
-          <span className="flex items-center gap-1.5">
-            <Link to={base} className="hover:text-accent">
-              {project?.name ?? 'Catalogue project'}
-            </Link>
-            <ChevronRight className="h-3 w-3" /> Classification
-          </span>
-        }
         title="ETIM classification"
-        description="Class suggestions come from product names, categories and extracted attributes. Missing features are reported as gaps and never filled with guessed values."
         actions={
           <>
-            <Button variant="secondary" onClick={() => batch.mutate()} loading={batch.isPending} icon={<Sparkles className="h-4 w-4" />}>
-              Suggest for all
+            <Button variant="secondary" onClick={() => batch.mutate()} loading={batch.isPending} icon={<RefreshCw className="h-3.5 w-3.5" />}>
+              Run classification
             </Button>
             <Link to={`${base}/products`}>
-              <Button variant="dark">Open products</Button>
+              <Button variant="primary">Open products</Button>
             </Link>
           </>
         }
-        meta={
-          <span className="flex items-center gap-2">
-            <Badge tone="neutral">ETIM {summary?.meta.version ?? 'sample'}</Badge>
-            <span className="font-mono text-2xs text-muted">{coverage}% approved coverage</span>
-          </span>
-        }
+        meta={<Badge tone="neutral">ETIM {summary?.meta.version ?? 'sample'}</Badge>}
       />
 
       {summary && !summary.meta.licensed && (
-        <Callout tone="warning" title="Development ETIM sample" className="mb-3">
+        <Callout tone="warning" title="Development ETIM sample" className="mb-4">
           This dataset contains a small demo subset and is not a licensed ETIM release. Production workspaces must load a licensed ETIM classification
           dataset before publishing classified data.
         </Callout>
       )}
 
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        {[
-          { label: 'Products', value: total, detail: 'in this project', tone: 'text-ink' },
-          { label: 'Approved', value: approved, detail: 'ready for export', tone: 'text-signal' },
-          { label: 'Suggested', value: suggested, detail: 'waiting for review', tone: 'text-accent' },
-          { label: 'Unclassified', value: missing, detail: 'no mapping yet', tone: missing > 0 ? 'text-warn' : 'text-ink' },
-        ].map((tile) => (
-          <Card key={tile.label} className="p-4">
-            <div className="label-mono">{tile.label}</div>
-            <div className={cn('mt-2 font-mono text-2xl leading-none', tile.tone)}>{summaryLoading ? '—' : tile.value}</div>
-            <div className="mt-1.5 text-2xs text-muted">{tile.detail}</div>
-          </Card>
-        ))}
-      </div>
+      <StatBar
+        items={[
+          { label: 'Products', value: summaryLoading ? '—' : total },
+          { label: 'Approved', value: summaryLoading ? '—' : approved, dotTone: 'success' },
+          { label: 'Suggested', value: summaryLoading ? '—' : suggested, dotTone: suggested > 0 ? 'accent' : undefined },
+          { label: 'Unclassified', value: summaryLoading ? '—' : missing, dotTone: missing > 0 ? 'warning' : undefined },
+        ]}
+      />
 
-      <div className="mt-3 grid gap-3 lg:grid-cols-[1.6fr_1fr]">
-        <Card>
-          <CardHeader
-            monoLabel="Coverage"
-            title="Classification readiness"
-            description="Approved mappings count towards export readiness. Suggested mappings require a human decision."
-          />
-          <div className="px-4 py-5">
-            <div className="flex items-end justify-between gap-4">
-              <div>
-                <div className="flex items-baseline gap-1">
-                  <span className="text-[42px] font-semibold leading-none tracking-[-0.04em]">{coverage}</span>
-                  <span className="font-mono text-sm text-muted">%</span>
-                </div>
-                <div className="mt-1.5 text-2xs text-muted">
-                  {approved} of {total} products approved
-                </div>
-              </div>
-              <div className="flex gap-4 text-right">
-                <div>
-                  <div className="label-mono">Suggested</div>
-                  <div className="font-mono text-sm text-accent">{suggested}</div>
-                </div>
-                <div>
-                  <div className="label-mono">Missing</div>
-                  <div className="font-mono text-sm text-warn">{missing}</div>
-                </div>
-              </div>
-            </div>
-            <Progress value={coverage} tone={coverage >= 80 ? 'success' : 'accent'} className="mt-4" />
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-4 border-b border-line pb-3">
+        <div className="flex min-w-[200px] flex-1 items-center gap-3">
+          <span className="text-xs font-medium text-muted">Approved coverage</span>
+          <div className="w-36">
+            <Progress value={coverage} tone={coverage >= 80 ? 'success' : 'accent'} />
           </div>
-        </Card>
-
-        <Card>
-          <CardHeader monoLabel="Gap analysis" title="Most frequent missing ETIM features" />
-          {(summary?.gaps ?? []).length === 0 ? (
-            <EmptyState icon={<CheckCircle2 className="h-5 w-5" />} title="No feature gaps" description="Every suggested class has values for its required features." />
-          ) : (
-            <ul className="divide-y divide-line">
-              {summary!.gaps.slice(0, 6).map((gap) => (
-                <li key={gap.etim_feature} className="flex items-center justify-between gap-3 px-4 py-2.5">
-                  <span className="min-w-0 truncate text-[13px] text-ink-soft">{gap.etim_feature}</span>
-                  <span className="shrink-0 font-mono text-2xs text-warn">{gap.n} products</span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </Card>
+          <span className="text-xs font-semibold text-ink tabular-nums">{coverage}%</span>
+        </div>
+        {(summary?.gaps ?? []).length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted">
+            <span>Top gaps:</span>
+            {summary!.gaps.slice(0, 3).map((gap) => (
+              <span key={gap.etim_feature} className="rounded border border-line bg-subtle px-1.5 py-0.5 text-xs text-ink-soft">
+                {gap.etim_feature} <span className="text-warn tabular-nums">({gap.n})</span>
+              </span>
+            ))}
+          </div>
+        )}
       </div>
 
-      <Card className="mt-3">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line p-3">
+      <div className="mt-2 bg-surface">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line py-2">
           <div className="flex flex-wrap gap-1">
             {(
               [
@@ -242,8 +191,8 @@ export default function ClassificationPage() {
                 key={tab.value}
                 onClick={() => setFilter(tab.value)}
                 className={cn(
-                  'rounded-sm border px-2.5 py-1.5 text-2xs font-medium transition-colors',
-                  filter === tab.value ? 'border-ink bg-ink text-paper' : 'border-line text-muted hover:border-ink/30 hover:text-ink',
+                  'border-b-2 px-3 py-1.5 text-[13px] font-medium transition-colors',
+                  filter === tab.value ? 'border-accent text-ink' : 'border-transparent text-muted hover:text-ink',
                 )}
               >
                 {tab.label}
@@ -356,9 +305,9 @@ export default function ClassificationPage() {
             }}
           />
         )}
-      </Card>
+      </div>
 
-      <div className="mt-3 flex items-start gap-2 rounded-md border border-dashed border-line-strong bg-surface/60 px-4 py-3 text-2xs leading-5 text-muted">
+      <div className="mt-4 flex items-start gap-2 border-t border-line pt-3 text-xs text-muted">
         <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-info" />
         <span>
           Classes and features follow the ETIM classification model. The bundled sample is clearly marked as unlicensed development data; swapping in a licensed

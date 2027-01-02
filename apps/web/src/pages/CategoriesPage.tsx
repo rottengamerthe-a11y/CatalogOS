@@ -334,11 +334,9 @@ export default function CategoriesPage() {
   const templateAttributeCount = templateRows.filter((row) => row.key.trim() && row.label.trim()).length;
 
   return (
-    <div>
+    <div className="max-w-[1120px]">
       <PageHeader
-        eyebrow="Workspace"
         title="Category taxonomy"
-        description="Maintain a hierarchical, organisation-scoped taxonomy with reusable attribute templates. Categories carry a scheme and optional external code so a licensed ETIM dataset can be attached later without inventing codes."
         actions={
           canManage ? (
             <Button variant="dark" icon={<FolderPlus className="h-4 w-4" />} onClick={() => openCreate()}>

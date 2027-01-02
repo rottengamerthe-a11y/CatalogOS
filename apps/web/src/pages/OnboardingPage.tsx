@@ -71,11 +71,9 @@ export default function OnboardingPage() {
   });
 
   return (
-    <div>
+    <div className="max-w-[1120px]">
       <PageHeader
-        eyebrow="Managed service"
         title="Managed onboarding"
-        description="CatalogOS specialists can prepare your first catalogue with you: source cleanup, extraction tuning, validation and distributor-ready exports. You always approve the technical data."
         actions={
           <a href="mailto:onboarding@catalogos.io">
             <Button variant="secondary" icon={<LifeBuoy className="h-4 w-4" />}>
@@ -119,7 +117,7 @@ export default function OnboardingPage() {
         </Card>
 
         <Card>
-          <CardHeader monoLabel="Request" title={openTask ? 'A request is already open' : 'Request managed onboarding'} />
+          <CardHeader title={openTask ? 'Onboarding request open' : 'Request managed onboarding'} />
           <div className="space-y-3 p-4">
             {openTask ? (
               <>

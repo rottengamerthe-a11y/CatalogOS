@@ -9,6 +9,7 @@ import {
   type TextareaHTMLAttributes,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { Link } from 'react-router-dom';
 import { AlertTriangle, Check, Info, Loader2, X } from 'lucide-react';
 import { cn } from '@/lib/format';
 
@@ -20,19 +21,19 @@ type ButtonSize = 'sm' | 'md' | 'lg' | 'icon';
 
 const buttonVariants: Record<ButtonVariant, string> = {
   primary:
-    'bg-accent text-white border border-accent hover:bg-accent-dark hover:border-accent-dark shadow-card disabled:bg-accent/50 disabled:border-accent/40',
+    'bg-accent text-white border border-accent hover:bg-accent-dark hover:border-accent-dark disabled:bg-accent/50 disabled:border-accent/40',
   secondary:
-    'bg-surface text-ink border border-line-strong hover:border-ink/40 hover:bg-paper disabled:text-muted disabled:bg-paper',
-  ghost: 'bg-transparent text-ink-soft border border-transparent hover:bg-ink/[0.05] hover:text-ink',
+    'bg-surface text-ink border border-line hover:border-line-strong hover:bg-hover disabled:text-muted disabled:bg-subtle',
+  ghost: 'bg-transparent text-ink-soft border border-transparent hover:bg-hover hover:text-ink',
   danger: 'bg-danger text-white border border-danger hover:bg-danger/90 disabled:bg-danger/50',
-  dark: 'bg-ink text-paper border border-ink hover:bg-ink-soft disabled:bg-ink/50',
+  dark: 'bg-accent text-white border border-accent hover:bg-accent-dark hover:border-accent-dark disabled:bg-accent/50',
   link: 'bg-transparent text-accent border border-transparent hover:underline p-0 h-auto',
 };
 
 const buttonSizes: Record<ButtonSize, string> = {
-  sm: 'h-8 px-3 text-[13px] gap-1.5',
-  md: 'h-9 px-3.5 text-sm gap-2',
-  lg: 'h-11 px-5 text-sm gap-2',
+  sm: 'h-8 px-2.5 text-[13px] gap-1.5',
+  md: 'h-8 px-3 text-[13px] gap-1.5',
+  lg: 'h-9 px-4 text-[13px] gap-2',
   icon: 'h-8 w-8 p-0 justify-center',
 };
 
@@ -52,7 +53,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       ref={ref}
       disabled={disabled || loading}
       className={cn(
-        'inline-flex select-none items-center justify-center rounded-sm font-medium transition-colors duration-150 disabled:cursor-not-allowed',
+        'inline-flex select-none items-center justify-center rounded-md font-medium transition-colors duration-150 disabled:cursor-not-allowed',
         variant !== 'link' && 'whitespace-nowrap',
         buttonVariants[variant],
         buttonSizes[size],
@@ -203,10 +204,22 @@ export function StatusPill({ status, className }: { status: string; className?: 
       : status === 'in_progress'
         ? 'In progress'
         : status.charAt(0).toUpperCase() + status.slice(1).replace(/_/g, ' ');
+  const tone = statusTone(status);
+  const dotColor =
+    tone === 'success'
+      ? 'bg-signal'
+      : tone === 'danger'
+        ? 'bg-danger'
+        : tone === 'warning'
+          ? 'bg-warn'
+          : tone === 'accent'
+            ? 'bg-accent'
+            : 'bg-muted';
   return (
-    <Badge tone={statusTone(status)} dot className={className}>
-      {label}
-    </Badge>
+    <span className={cn('inline-flex items-center gap-1.5 whitespace-nowrap text-[13px] text-[#374151]', className)}>
+      <span className={cn('h-1.5 w-1.5 shrink-0 rounded-full', dotColor)} />
+      <span>{label}</span>
+    </span>
   );
 }
 
@@ -223,7 +236,7 @@ export function SeverityBadge({ severity }: { severity: string }) {
 // Containers
 // ---------------------------------------------------------------------------
 export function Card({ className, children }: { className?: string; children: ReactNode }) {
-  return <div className={cn('rounded-md border border-line bg-surface shadow-card', className)}>{children}</div>;
+  return <div className={cn('rounded-md border border-line bg-surface', className)}>{children}</div>;
 }
 
 export function CardHeader({
@@ -231,7 +244,6 @@ export function CardHeader({
   description,
   actions,
   className,
-  monoLabel,
 }: {
   title: ReactNode;
   description?: ReactNode;
@@ -240,11 +252,10 @@ export function CardHeader({
   monoLabel?: string;
 }) {
   return (
-    <div className={cn('flex flex-wrap items-start justify-between gap-3 border-b border-line px-4 py-3.5', className)}>
+    <div className={cn('flex flex-wrap items-start justify-between gap-3 border-b border-line px-4 py-3', className)}>
       <div className="min-w-0">
-        {monoLabel && <div className="label-mono mb-1">{monoLabel}</div>}
         <div className="text-sm font-semibold text-ink">{title}</div>
-        {description && <div className="mt-0.5 text-2xs text-muted">{description}</div>}
+        {description && <div className="mt-0.5 text-xs text-muted">{description}</div>}
       </div>
       {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
     </div>
@@ -448,21 +459,21 @@ export function Tabs<T extends string>({
   className?: string;
 }) {
   return (
-    <div className={cn('flex gap-0.5 overflow-x-auto border-b border-line', className)}>
+    <div className={cn('flex h-10 gap-1 overflow-x-auto overflow-y-hidden border-b border-line', className)}>
       {tabs.map((tab) => (
         <button
           key={tab.value}
           onClick={() => onChange(tab.value)}
           className={cn(
-            'relative -mb-px flex items-center gap-2 whitespace-nowrap border-b-2 px-3 py-2 text-[13px] font-medium transition-colors',
+            'relative flex items-center gap-1.5 whitespace-nowrap border-b-2 px-3 text-[13px] font-medium transition-colors',
             value === tab.value
               ? 'border-accent text-ink'
-              : 'border-transparent text-muted hover:border-line-strong hover:text-ink',
+              : 'border-transparent text-muted hover:text-ink',
           )}
         >
           {tab.label}
           {tab.count !== undefined && (
-            <span className={cn('rounded-sm px-1 py-0.5 font-mono text-2xs', value === tab.value ? 'bg-accent-soft text-accent-dark' : 'bg-ink/5 text-muted')}>
+            <span className={cn('text-xs tabular-nums', value === tab.value ? 'text-accent' : 'text-muted')}>
               {tab.count}
             </span>
           )}
@@ -507,7 +518,6 @@ export function Pagination({
 }
 
 export function PageHeader({
-  eyebrow,
   title,
   description,
   actions,
@@ -520,14 +530,93 @@ export function PageHeader({
   meta?: ReactNode;
 }) {
   return (
-    <div className="mb-6 flex flex-wrap items-end justify-between gap-4 border-b border-line pb-5">
+    <div className="mb-4 flex min-h-[52px] flex-wrap items-center justify-between gap-4 border-b border-line pb-3.5">
       <div className="min-w-0">
-        {eyebrow && <div className="label-mono mb-2">{eyebrow}</div>}
-        <h1 className="text-[26px] font-semibold leading-tight tracking-[-0.03em] text-ink">{title}</h1>
-        {description && <p className="mt-1.5 max-w-2xl text-[13px] leading-5 text-muted">{description}</p>}
-        {meta && <div className="mt-3 flex flex-wrap items-center gap-2">{meta}</div>}
+        <div className="flex flex-wrap items-center gap-2.5">
+          <h1 className="text-[18px] font-semibold leading-tight tracking-[-0.02em] text-ink">{title}</h1>
+          {meta && <div className="flex flex-wrap items-center gap-2">{meta}</div>}
+        </div>
+        {description && <p className="mt-1 max-w-2xl text-[13px] leading-5 text-muted">{description}</p>}
       </div>
       {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+    </div>
+  );
+}
+
+export interface StatBarItem {
+  label: string;
+  value: ReactNode;
+  sublabel?: ReactNode;
+  to?: string;
+  onClick?: () => void;
+  dotTone?: 'accent' | 'success' | 'warning' | 'danger';
+  tone?: 'default' | 'accent' | 'success' | 'warning' | 'danger';
+  active?: boolean;
+}
+
+export function StatBar({ items, className }: { items: StatBarItem[]; className?: string }) {
+  const dotClass = (tone: StatBarItem['dotTone']) => {
+    switch (tone) {
+      case 'accent':
+        return 'bg-accent';
+      case 'success':
+        return 'bg-signal';
+      case 'warning':
+        return 'bg-warn';
+      case 'danger':
+        return 'bg-danger';
+      default:
+        return null;
+    }
+  };
+
+  return (
+    <div
+      className={cn(
+        'grid divide-y divide-line border-b border-line sm:grid-cols-2 sm:divide-x sm:divide-y-0 xl:grid-cols-4',
+        className,
+      )}
+    >
+      {items.map((item, idx) => {
+        const dot = dotClass(item.dotTone);
+        const inner = (
+          <>
+            <div className="flex items-center gap-1.5 text-xs font-medium text-muted">
+              {dot && <span className={cn('h-1.5 w-1.5 shrink-0 rounded-full', dot)} />}
+              <span>{item.label}</span>
+            </div>
+            <div className="mt-1.5 text-2xl font-semibold leading-none tracking-[-0.02em] text-ink tabular-nums">
+              {item.value}
+            </div>
+            {item.sublabel && <div className="mt-1.5 text-xs text-muted tabular-nums">{item.sublabel}</div>}
+          </>
+        );
+        const cellClass = cn(
+          'block py-3.5 text-left transition-colors',
+          idx === 0 ? 'sm:pr-5' : 'sm:px-5',
+          (item.to || item.onClick) && 'hover:bg-subtle/70',
+          item.active && 'bg-subtle',
+        );
+        if (item.to) {
+          return (
+            <Link key={item.label} to={item.to} className={cellClass}>
+              {inner}
+            </Link>
+          );
+        }
+        if (item.onClick) {
+          return (
+            <button key={item.label} type="button" onClick={item.onClick} className={cellClass}>
+              {inner}
+            </button>
+          );
+        }
+        return (
+          <div key={item.label} className={cellClass}>
+            {inner}
+          </div>
+        );
+      })}
     </div>
   );
 }

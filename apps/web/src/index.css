@@ -1,4 +1,3 @@
-@import '@fontsource-variable/instrument-sans';
 @import '@fontsource-variable/jetbrains-mono';
 
 @tailwind base;
@@ -8,37 +7,51 @@
 @layer base {
   :root {
     color-scheme: light;
+    --bg-app: #ffffff;
+    --bg-sidebar: #f7f8f9;
+    --bg-subtle: #f9fafb;
+    --bg-hover: #f3f4f6;
+    --bg-active: #ebeef2;
+    --border-default: #e5e7eb;
+    --border-subtle: #f0f2f5;
+    --text-primary: #111827;
+    --text-secondary: #4b5563;
+    --text-muted: #6b7280;
+    --accent: #1d4ed8;
+    --accent-hover: #1e40af;
+    --accent-tint: #eff6ff;
   }
 
   html,
   body,
   #root {
     height: 100%;
+    background-color: var(--bg-app);
   }
 
   body {
-    @apply bg-paper text-ink font-sans antialiased;
-    font-feature-settings: 'ss01' on, 'cv05' on;
+    @apply bg-paper text-ink font-sans text-[13.5px] font-normal leading-5 antialiased;
+    font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
     text-rendering: optimizeLegibility;
   }
 
   ::selection {
-    @apply bg-accent/20;
+    @apply bg-accent/15;
   }
 
   * {
     scrollbar-width: thin;
-    scrollbar-color: #cfccc0 transparent;
+    scrollbar-color: #d1d5db transparent;
   }
 
   *::-webkit-scrollbar {
-    width: 8px;
-    height: 8px;
+    width: 6px;
+    height: 6px;
   }
 
   *::-webkit-scrollbar-thumb {
-    background: #cfccc0;
-    border-radius: 8px;
+    background: #d1d5db;
+    border-radius: 6px;
   }
 
   h1,
@@ -52,39 +65,46 @@
   }
 
   :focus-visible {
-    @apply outline-none ring-2 ring-accent/40 ring-offset-2 ring-offset-paper;
+    @apply outline-none ring-2 ring-accent/35 ring-offset-1 ring-offset-paper;
   }
 
   input[type='checkbox'] {
-    accent-color: #d6461d;
+    accent-color: #1d4ed8;
   }
 }
 
 @layer components {
-  .label-mono {
-    @apply font-mono text-2xs uppercase tracking-[0.14em] text-muted;
+  .sidebar-scroll {
+    scrollbar-width: thin;
+    scrollbar-color: #d1d5db transparent;
   }
 
-  .rule-grid {
-    background-image:
-      linear-gradient(to right, rgba(21, 23, 26, 0.035) 1px, transparent 1px),
-      linear-gradient(to bottom, rgba(21, 23, 26, 0.035) 1px, transparent 1px);
-    background-size: 28px 28px;
+  .sidebar-scroll::-webkit-scrollbar {
+    width: 5px;
+  }
+
+  .sidebar-scroll::-webkit-scrollbar-thumb {
+    background: #d1d5db;
+    border-radius: 6px;
+  }
+
+  .label-mono {
+    @apply text-xs font-medium text-muted;
   }
 
   .skeleton {
-    @apply animate-shimmer rounded-sm;
-    background: linear-gradient(90deg, #ecebe4 25%, #f5f4ef 37%, #ecebe4 63%);
+    @apply animate-shimmer rounded-md;
+    background: linear-gradient(90deg, #f3f4f6 25%, #f9fafb 37%, #f3f4f6 63%);
     background-size: 400% 100%;
   }
 
   .field {
-    @apply w-full rounded-sm border border-line bg-surface px-3 py-2 text-sm text-ink placeholder:text-muted/70
-      focus:border-ink/40 focus:outline-none focus:ring-2 focus:ring-accent/25 disabled:bg-paper disabled:text-muted;
+    @apply w-full rounded-md border border-line bg-surface px-3 py-1.5 text-[13px] text-ink placeholder:text-muted/70
+      focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20 disabled:bg-subtle disabled:text-muted;
   }
 
   .table-cell {
-    @apply px-3 py-2.5 align-middle text-sm;
+    @apply px-3 py-2 align-middle text-[13px];
   }
 }
 

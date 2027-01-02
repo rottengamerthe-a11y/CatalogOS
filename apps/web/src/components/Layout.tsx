@@ -1,30 +1,29 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
-  ArrowLeftRight,
   Boxes,
   ChevronDown,
   ClipboardCheck,
   FileDown,
   FolderKanban,
   FolderTree,
+  HelpCircle,
   LayoutDashboard,
   LifeBuoy,
   LogOut,
   Menu,
-  Plus,
   ScanSearch,
+  Search,
   Settings,
   Tags,
-  Users,
   X,
 } from 'lucide-react';
-import type { CatalogueProject, UsageSummary } from '@catalogos/shared';
+import type { CatalogueProject } from '@catalogos/shared';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { cn, initials } from '@/lib/format';
-import { Badge, Button } from './ui';
+import { Modal } from './ui';
 
 function NavItem({
   to,
@@ -45,9 +44,9 @@ function NavItem({
 }) {
   if (disabled) {
     return (
-      <div className="flex cursor-not-allowed items-center gap-2.5 rounded-sm px-2.5 py-2 text-[13px] text-paper/30">
+      <div className="flex h-8 cursor-not-allowed items-center gap-2.5 rounded-md px-2.5 text-[13px] font-medium text-muted/45">
         {icon}
-        <span>{label}</span>
+        <span className="truncate">{label}</span>
       </div>
     );
   }
@@ -58,17 +57,17 @@ function NavItem({
       onClick={onClick}
       className={({ isActive }) =>
         cn(
-          'group flex items-center gap-2.5 rounded-sm px-2.5 py-2 text-[13px] font-medium transition-colors',
-          isActive ? 'bg-paper/[0.09] text-paper' : 'text-paper/60 hover:bg-paper/[0.05] hover:text-paper/90',
+          'group flex h-8 items-center gap-2.5 rounded-md px-2.5 text-[13px] font-medium transition-colors',
+          isActive ? 'bg-active text-ink' : 'text-ink-soft hover:bg-hover hover:text-ink',
         )
       }
     >
       {({ isActive }) => (
         <>
-          <span className={cn('transition-colors', isActive ? 'text-accent' : 'text-paper/40 group-hover:text-paper/70')}>{icon}</span>
-          <span className="flex-1">{label}</span>
+          <span className={cn('shrink-0 transition-colors', isActive ? 'text-ink' : 'text-muted group-hover:text-ink-soft')}>{icon}</span>
+          <span className="flex-1 truncate">{label}</span>
           {badge !== undefined && badge > 0 && (
-            <span className="rounded-sm bg-accent/15 px-1 py-0.5 font-mono text-2xs text-accent">{badge > 99 ? '99+' : badge}</span>
+            <span className="text-xs font-medium text-muted tabular-nums">{badge > 99 ? '99+' : badge}</span>
           )}
         </>
       )}
@@ -78,18 +77,32 @@ function NavItem({
 
 function BrandMark() {
   return (
-    <Link to="/" className="flex items-center gap-2.5">
-      <svg viewBox="0 0 32 32" className="h-7 w-7 shrink-0" aria-hidden>
-        <rect width="32" height="32" rx="5" fill="#F5F4EF" />
-        <path d="M8.5 23V9h4.4l3 7.6L18.9 9h4.4v14h-3.1v-8.6l-2.6 6.5h-2L13 14.4V23H8.5Z" fill="#15171A" />
-        <circle cx="24.5" cy="10.5" r="2.2" fill="#D6461D" />
+    <Link to="/" className="flex items-center gap-2">
+      <svg viewBox="0 0 20 20" className="h-[18px] w-[18px] shrink-0" aria-hidden>
+        <rect width="20" height="20" rx="4" fill="#111827" />
+        <rect x="4" y="4.5" width="7.5" height="2.2" rx="0.6" fill="#FFFFFF" />
+        <rect x="4" y="8.9" width="12" height="2.2" rx="0.6" fill="#FFFFFF" />
+        <rect x="4" y="13.3" width="9" height="2.2" rx="0.6" fill="#1D4ED8" />
       </svg>
-      <div className="leading-none">
-        <div className="text-[15px] font-semibold tracking-[-0.02em] text-paper">CatalogOS</div>
-        <div className="mt-1 font-mono text-[9px] uppercase tracking-[0.18em] text-paper/40">Product data</div>
-      </div>
+      <span className="text-[14px] font-semibold tracking-[-0.02em] text-ink">CatalogOS</span>
     </Link>
   );
+}
+
+function resolvePageLabel(pathname: string): string {
+  if (pathname === '/') return 'Overview';
+  if (pathname === '/projects') return 'Projects';
+  if (pathname === '/categories') return 'Categories';
+  if (pathname === '/onboarding') return 'Managed onboarding';
+  if (pathname === '/settings') return 'Settings & team';
+  if (pathname.startsWith('/internal')) return 'Onboarding desk';
+  if (pathname.includes('/products/')) return 'Product detail';
+  if (pathname.endsWith('/products')) return 'Products';
+  if (pathname.endsWith('/validation')) return 'Validation';
+  if (pathname.endsWith('/classification')) return 'Classification';
+  if (pathname.endsWith('/exports')) return 'Exports';
+  if (pathname.startsWith('/projects/')) return 'Files';
+  return 'Workspace';
 }
 
 export function Layout() {
@@ -97,6 +110,8 @@ export function Layout() {
   const location = useLocation();
   const navigate = useNavigate();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [cmdOpen, setCmdOpen] = useState(false);
+  const [cmdQuery, setCmdQuery] = useState('');
 
   const routeProjectId = location.pathname.match(/^\/projects\/([0-9a-f-]{36})/)?.[1];
   const storedProjectId = localStorage.getItem('catalogos.projectId');
@@ -104,10 +119,6 @@ export function Layout() {
   const { data: projects = [] } = useQuery({
     queryKey: ['projects'],
     queryFn: () => api<CatalogueProject[]>('/api/projects'),
-  });
-  const { data: usage } = useQuery({
-    queryKey: ['usage'],
-    queryFn: () => api<UsageSummary>('/api/usage'),
   });
 
   const activeProject = useMemo(() => {
@@ -129,112 +140,111 @@ export function Layout() {
     ),
   });
 
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        setCmdOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
   const closeMobile = () => setMobileOpen(false);
+  const pageLabel = resolvePageLabel(location.pathname);
+
+  const quickCommands = useMemo(() => {
+    const items = [
+      { label: 'Overview', section: 'Catalog', to: '/' },
+      { label: 'Products', section: 'Catalog', to: `${projectBase}/products` },
+      { label: 'Validation queue', section: 'Catalog', to: `${projectBase}/validation` },
+      { label: 'ETIM classification', section: 'Catalog', to: `${projectBase}/classification` },
+      { label: 'Exports', section: 'Catalog', to: `${projectBase}/exports` },
+      { label: 'Categories', section: 'Catalog', to: '/categories' },
+      { label: 'All projects', section: 'Workspace', to: '/projects' },
+      { label: 'Managed onboarding', section: 'Workspace', to: '/onboarding' },
+      { label: 'Settings & team', section: 'Workspace', to: '/settings' },
+    ];
+    const q = cmdQuery.trim().toLowerCase();
+    return q ? items.filter((item) => item.label.toLowerCase().includes(q) || item.section.toLowerCase().includes(q)) : items;
+  }, [cmdQuery, projectBase]);
 
   const nav = (
-    <div className="flex h-full flex-col">
-      <div className="flex items-center justify-between px-4 pb-4 pt-5">
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="flex h-12 shrink-0 items-center justify-between px-4">
         <BrandMark />
-        <button className="lg:hidden rounded-sm p-1 text-paper/60 hover:bg-paper/10" onClick={closeMobile} aria-label="Close menu">
+        <button className="rounded-md p-1 text-muted hover:bg-hover lg:hidden" onClick={closeMobile} aria-label="Close menu">
           <X className="h-4 w-4" />
         </button>
       </div>
 
-      <div className="px-3">
-        <label className="mb-1 block font-mono text-[9px] uppercase tracking-[0.16em] text-paper/35">Catalogue project</label>
+      <div className="px-3 pb-2 pt-1">
         <div className="relative">
           <select
-            aria-label="Select catalogue project"
+            aria-label="Select catalog project"
             value={activeProject?.id ?? ''}
             onChange={(event) => {
               if (event.target.value) navigate(`/projects/${event.target.value}`);
+              closeMobile();
             }}
-            className="h-9 w-full cursor-pointer appearance-none rounded-sm border border-paper/15 bg-paper/[0.06] px-2.5 pr-8 text-[13px] font-medium text-paper outline-none hover:bg-paper/[0.09] focus:border-accent"
+            className="h-[34px] w-full cursor-pointer appearance-none rounded-md border border-line bg-surface px-2.5 pr-7 text-[13px] font-medium text-ink outline-none hover:border-line-strong focus:border-accent"
           >
             {projects.length === 0 && <option value="">No projects yet</option>}
             {projects.map((project) => (
-              <option key={project.id} value={project.id} className="bg-ink text-paper">
+              <option key={project.id} value={project.id}>
                 {project.name}
               </option>
             ))}
           </select>
-          <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-paper/40" />
+          <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted" />
         </div>
-        {activeProject && (
-          <div className="mt-2 flex items-center gap-2 font-mono text-[10px] text-paper/40">
-            <span>{activeProject.productCount} products</span>
-            <span className="text-paper/20">/</span>
-            <span>{activeProject.fileCount} files</span>
-          </div>
-        )}
       </div>
 
-      <nav className="mt-5 flex-1 space-y-5 overflow-y-auto px-3 pb-4" onClick={closeMobile}>
+      <nav className="sidebar-scroll mt-2 min-h-0 flex-1 space-y-4 overflow-y-auto px-2.5 pb-3" onClick={closeMobile}>
         <div className="space-y-0.5">
-          <div className="px-2.5 pb-1 font-mono text-[9px] uppercase tracking-[0.16em] text-paper/30">Catalogue</div>
-          <NavItem to="/" icon={<LayoutDashboard className="h-4 w-4" />} label="Overview" end />
-          <NavItem to={`${projectBase}/products`} icon={<Boxes className="h-4 w-4" />} label="Products" disabled={!activeProject} />
+          <NavItem to="/" icon={<LayoutDashboard className="h-[15px] w-[15px]" strokeWidth={1.5} />} label="Overview" end />
+          <NavItem to={`${projectBase}/products`} icon={<Boxes className="h-[15px] w-[15px]" strokeWidth={1.5} />} label="Products" disabled={!activeProject} />
           <NavItem
             to={`${projectBase}/validation`}
-            icon={<ClipboardCheck className="h-4 w-4" />}
+            icon={<ClipboardCheck className="h-[15px] w-[15px]" strokeWidth={1.5} />}
             label="Validation"
             badge={dashboard?.criticalIssues ?? 0}
             disabled={!activeProject}
           />
-          <NavItem to={`${projectBase}/classification`} icon={<Tags className="h-4 w-4" />} label="Classification" disabled={!activeProject} />
-          <NavItem to={`${projectBase}/exports`} icon={<FileDown className="h-4 w-4" />} label="Exports" disabled={!activeProject} />
-          <NavItem to="/categories" icon={<FolderTree className="h-4 w-4" />} label="Categories" />
+          <NavItem to={`${projectBase}/classification`} icon={<Tags className="h-[15px] w-[15px]" strokeWidth={1.5} />} label="Classification" disabled={!activeProject} />
+          <NavItem to={`${projectBase}/exports`} icon={<FileDown className="h-[15px] w-[15px]" strokeWidth={1.5} />} label="Exports" disabled={!activeProject} />
+          <NavItem to="/categories" icon={<FolderTree className="h-[15px] w-[15px]" strokeWidth={1.5} />} label="Categories" />
         </div>
 
         <div className="space-y-0.5">
-          <div className="px-2.5 pb-1 font-mono text-[9px] uppercase tracking-[0.16em] text-paper/30">Workspace</div>
-          <NavItem to="/projects" icon={<FolderKanban className="h-4 w-4" />} label="All projects" end />
-          <NavItem to="/onboarding" icon={<LifeBuoy className="h-4 w-4" />} label="Managed onboarding" />
-          <NavItem to="/settings" icon={<Settings className="h-4 w-4" />} label="Settings & team" />
+          <div className="px-2.5 pb-1 text-[11px] font-medium text-muted">Workspace</div>
+          <NavItem to="/projects" icon={<FolderKanban className="h-[15px] w-[15px]" strokeWidth={1.5} />} label="All projects" end />
+          <NavItem to="/onboarding" icon={<LifeBuoy className="h-[15px] w-[15px]" strokeWidth={1.5} />} label="Managed onboarding" />
+          <NavItem to="/settings" icon={<Settings className="h-[15px] w-[15px]" strokeWidth={1.5} />} label="Settings & team" />
           {isInternal && (
-            <NavItem to="/internal" icon={<ScanSearch className="h-4 w-4" />} label="Onboarding desk" />
+            <NavItem to="/internal" icon={<ScanSearch className="h-[15px] w-[15px]" strokeWidth={1.5} />} label="Onboarding desk" />
           )}
         </div>
       </nav>
 
-      <div className="border-t border-paper/10 p-3">
-        {usage && (
-          <div className="mb-3 rounded-sm border border-paper/10 bg-paper/[0.04] px-3 py-2.5">
-            <div className="flex items-center justify-between">
-              <span className="font-mono text-[9px] uppercase tracking-[0.14em] text-paper/40">{usage.subscription.plan}</span>
-              <span className="font-mono text-[10px] text-paper/50">
-                {usage.subscription.productsUsed}/{usage.subscription.productLimit}
-              </span>
-            </div>
-            <div className="mt-2 h-1 overflow-hidden rounded-full bg-paper/10">
-              <div
-                className="h-full rounded-full bg-accent"
-                style={{ width: `${Math.min(100, (usage.subscription.productsUsed / Math.max(1, usage.subscription.productLimit)) * 100)}%` }}
-              />
-            </div>
-            <Link to="/settings" className="mt-2 flex items-center gap-1 text-[10px] text-paper/40 hover:text-paper/70">
-              <ArrowLeftRight className="h-3 w-3" /> Usage and plan
-            </Link>
-          </div>
-        )}
-        <div className="flex items-center gap-2.5 px-1">
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-sm bg-paper/10 font-mono text-[11px] text-paper">
+      <div className="shrink-0 border-t border-line px-3 py-2.5">
+        <div className="flex h-8 items-center gap-2.5">
+          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-line bg-surface text-[11px] font-semibold text-ink">
             {initials(session?.user.fullName ?? 'U')}
           </div>
           <div className="min-w-0 flex-1">
-            <div className="truncate text-[12px] font-medium text-paper">{session?.user.fullName}</div>
-            <div className="truncate text-[10px] text-paper/40">{session?.organization.name}</div>
+            <div className="truncate text-[13px] font-medium text-ink">{session?.user.fullName}</div>
           </div>
           <button
             onClick={() => {
               logout();
-              navigate('/login');
             }}
-            className="rounded-sm p-1.5 text-paper/40 hover:bg-paper/10 hover:text-paper"
-            title="Sign out"
+            className="rounded-md p-1.5 text-muted hover:bg-hover hover:text-ink"
+            title="Demo mode — sign out disabled"
             aria-label="Sign out"
           >
-            <LogOut className="h-3.5 w-3.5" />
+            <LogOut className="h-3.5 w-3.5" strokeWidth={1.5} />
           </button>
         </div>
       </div>
@@ -242,51 +252,105 @@ export function Layout() {
   );
 
   return (
-    <div className="min-h-screen">
-      <aside className="fixed inset-y-0 left-0 z-30 hidden w-[252px] bg-ink lg:block">{nav}</aside>
+    <div className="min-h-screen bg-paper">
+      <aside className="fixed inset-y-0 left-0 z-30 hidden w-[236px] border-r border-line bg-sidebar lg:block">{nav}</aside>
 
       {mobileOpen && (
         <div className="fixed inset-0 z-40 lg:hidden">
-          <div className="absolute inset-0 bg-ink/50 backdrop-blur-sm" onClick={closeMobile} />
-          <aside className="absolute inset-y-0 left-0 w-[280px] bg-ink shadow-pop">{nav}</aside>
+          <div className="absolute inset-0 bg-ink/30 backdrop-blur-[1px]" onClick={closeMobile} />
+          <aside className="absolute inset-y-0 left-0 w-[260px] border-r border-line bg-sidebar shadow-pop">{nav}</aside>
         </div>
       )}
 
-      <div className="lg:pl-[252px]">
-        <header className="sticky top-0 z-20 border-b border-line bg-paper/85 backdrop-blur">
-          <div className="flex h-[52px] items-center justify-between gap-4 px-4 py-2.5 sm:px-8">
-            <div className="flex min-w-0 items-center gap-3">
-              <button className="rounded-sm p-1.5 text-ink-soft hover:bg-ink/5 lg:hidden" onClick={() => setMobileOpen(true)} aria-label="Open menu">
-                <Menu className="h-5 w-5" />
+      <div className="lg:pl-[236px]">
+        <header className="sticky top-0 z-20 h-12 border-b border-line bg-surface">
+          <div className="flex h-full items-center justify-between gap-4 px-4 sm:px-6">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <button className="rounded-md p-1.5 text-ink-soft hover:bg-hover lg:hidden" onClick={() => setMobileOpen(true)} aria-label="Open menu">
+                <Menu className="h-4 w-4" />
               </button>
-              <div className="hidden items-center gap-2 text-xs text-muted sm:flex">
-                <span className="font-medium text-ink-soft">{session?.organization.name}</span>
-                <span className="text-line-strong">/</span>
-                <span className="truncate">{activeProject?.name ?? 'Workspace'}</span>
-              </div>
+              <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1.5 text-[13px]">
+                <span className="hidden truncate text-muted sm:inline">{session?.organization.name}</span>
+                {activeProject && (
+                  <>
+                    <span className="hidden text-line-strong sm:inline">/</span>
+                    <Link to={projectBase} className="hidden truncate text-muted hover:text-ink md:inline">
+                      {activeProject.name}
+                    </Link>
+                  </>
+                )}
+                <span className="hidden text-line-strong md:inline">/</span>
+                <span className="truncate font-medium text-ink">{pageLabel}</span>
+              </nav>
             </div>
-            <div className="flex items-center gap-2">
-              <Badge tone="neutral" className="hidden font-mono uppercase sm:inline-flex">
-                {session?.role}
-              </Badge>
-              <Link to={activeProject ? `${projectBase}/products` : '/projects'}>
-                <Button variant="secondary" size="sm" icon={<Plus className="h-3.5 w-3.5" />}>
-                  Add products
-                </Button>
-              </Link>
-              <Link to="/onboarding" className="hidden sm:block">
-                <Button variant="ghost" size="sm" icon={<Users className="h-3.5 w-3.5" />}>
-                  Get help
-                </Button>
+
+            <div className="flex items-center gap-1.5">
+              <span className="hidden rounded border border-line bg-subtle px-1.5 py-0.5 text-[11px] font-medium text-muted sm:inline">
+                Demo
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setCmdQuery('');
+                  setCmdOpen(true);
+                }}
+                className="flex h-8 items-center gap-2 rounded-md border border-line bg-subtle px-2.5 text-xs text-muted transition-colors hover:border-line-strong hover:text-ink"
+                aria-label="Quick navigation"
+              >
+                <Search className="h-3.5 w-3.5" strokeWidth={1.5} />
+                <span className="hidden sm:inline">Jump to…</span>
+                <kbd className="hidden rounded border border-line bg-surface px-1 py-0.5 font-sans text-[10px] font-medium text-muted sm:inline">
+                  ⌘K
+                </kbd>
+              </button>
+              <Link
+                to="/onboarding"
+                className="flex h-8 w-8 items-center justify-center rounded-md text-muted transition-colors hover:bg-hover hover:text-ink"
+                title="Onboarding & help"
+                aria-label="Onboarding & help"
+              >
+                <HelpCircle className="h-4 w-4" strokeWidth={1.5} />
               </Link>
             </div>
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-[1560px] px-4 py-6 sm:px-8 sm:py-8">
+        <main className="mx-auto w-full max-w-[1600px] px-6 py-6 sm:px-8">
           <Outlet />
         </main>
       </div>
+
+      <Modal open={cmdOpen} onClose={() => setCmdOpen(false)} title="Quick navigation" width="sm">
+        <div className="space-y-3">
+          <input
+            autoFocus
+            value={cmdQuery}
+            onChange={(event) => setCmdQuery(event.target.value)}
+            placeholder="Type a page or section…"
+            className="field h-9"
+          />
+          <div className="divide-y divide-line-subtle rounded-md border border-line">
+            {quickCommands.length === 0 ? (
+              <div className="px-3 py-4 text-center text-xs text-muted">No matching views</div>
+            ) : (
+              quickCommands.map((item) => (
+                <button
+                  key={item.to}
+                  type="button"
+                  onClick={() => {
+                    setCmdOpen(false);
+                    navigate(item.to);
+                  }}
+                  className="flex w-full items-center justify-between px-3 py-2 text-left text-[13px] text-ink hover:bg-hover"
+                >
+                  <span className="font-medium">{item.label}</span>
+                  <span className="text-xs text-muted">{item.section}</span>
+                </button>
+              ))
+            )}
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 }

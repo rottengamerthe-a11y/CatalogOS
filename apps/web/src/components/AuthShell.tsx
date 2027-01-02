@@ -19,9 +19,10 @@ export function AuthShell({
         <div className="rule-grid pointer-events-none absolute inset-0 opacity-[0.35]" />
         <div className="relative flex items-center gap-3">
           <svg viewBox="0 0 32 32" className="h-8 w-8" aria-hidden>
-            <rect width="32" height="32" rx="5" fill="#F5F4EF" />
-            <path d="M8.5 23V9h4.4l3 7.6L18.9 9h4.4v14h-3.1v-8.6l-2.6 6.5h-2L13 14.4V23H8.5Z" fill="#15171A" />
-            <circle cx="24.5" cy="10.5" r="2.2" fill="#D6461D" />
+            <rect width="32" height="32" rx="6" fill="#FFFFFF" />
+            <rect x="7" y="8" width="12" height="3.5" rx="1" fill="#111827" />
+            <rect x="7" y="14.25" width="18" height="3.5" rx="1" fill="#111827" />
+            <rect x="7" y="20.5" width="14" height="3.5" rx="1" fill="#1D4ED8" />
           </svg>
           <div>
             <div className="text-base font-semibold tracking-[-0.02em]">CatalogOS</div>
@@ -71,9 +72,10 @@ export function AuthShell({
           <div className="mb-8 lg:hidden">
             <div className="flex items-center gap-2.5">
               <svg viewBox="0 0 32 32" className="h-7 w-7" aria-hidden>
-                <rect width="32" height="32" rx="5" fill="#15171A" />
-                <path d="M8.5 23V9h4.4l3 7.6L18.9 9h4.4v14h-3.1v-8.6l-2.6 6.5h-2L13 14.4V23H8.5Z" fill="#F5F4EF" />
-                <circle cx="24.5" cy="10.5" r="2.2" fill="#D6461D" />
+                <rect width="32" height="32" rx="6" fill="#111827" />
+                <rect x="7" y="8" width="12" height="3.5" rx="1" fill="#FFFFFF" />
+                <rect x="7" y="14.25" width="18" height="3.5" rx="1" fill="#FFFFFF" />
+                <rect x="7" y="20.5" width="14" height="3.5" rx="1" fill="#1D4ED8" />
               </svg>
               <span className="text-base font-semibold">CatalogOS</span>
             </div>
