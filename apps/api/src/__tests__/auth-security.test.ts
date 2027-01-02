@@ -2416,6 +2416,7 @@ describe('environment validation', () => {
     authSecret: 'x'.repeat(48),
     authMode: 'local',
     webOrigin: 'https://catalog.example.com',
+    databaseUrl: 'postgresql://user:pass@db.example.com:5432/catalogos?sslmode=require',
     supabaseUrl: null,
     storageDriver: 'local',
     supabaseServiceKey: null,
@@ -2508,6 +2509,24 @@ describe('environment validation', () => {
 
   it('accepts a strong secret and consistent configuration', () => {
     expect(() => assertEnvironment(secure)).not.toThrow();
+  });
+
+  it('requires a valid postgres DATABASE_URL in staging and production', () => {
+    expect(() => assertEnvironment({ ...secure, databaseUrl: null })).toThrow(/DATABASE_URL is required/);
+    expect(() => assertEnvironment({ ...secure, nodeEnv: 'staging', databaseUrl: '' })).toThrow(
+      /DATABASE_URL is required/,
+    );
+    expect(() => assertEnvironment({ ...secure, databaseUrl: 'mysql://user:pass@db.example.com/db' })).toThrow(
+      /DATABASE_URL must start with postgres:\/\/ or postgresql:\/\//,
+    );
+    expect(() =>
+      assertEnvironment({ ...secure, databaseUrl: 'postgres://user:pass@db.example.com:5432/catalogos' }),
+    ).not.toThrow();
+  });
+
+  it('allows missing DATABASE_URL in development and test for PGlite fallback', () => {
+    expect(() => assertEnvironment({ ...secure, nodeEnv: 'development', databaseUrl: null })).not.toThrow();
+    expect(() => assertEnvironment({ ...secure, nodeEnv: 'test', databaseUrl: null })).not.toThrow();
   });
 
   it('allows the development fallback only in explicit development or test', () => {

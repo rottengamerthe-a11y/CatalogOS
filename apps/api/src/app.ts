@@ -1,8 +1,12 @@
 import Fastify, { type FastifyInstance } from 'fastify';
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import cors from '@fastify/cors';
 import helmet from '@fastify/helmet';
 import multipart from '@fastify/multipart';
 import rateLimit from '@fastify/rate-limit';
+import fastifyStatic from '@fastify/static';
 import { ZodError } from 'zod';
 import { env } from './env.js';
 import { checkDatabaseReadiness, getDb, migrate, type Db } from './db/index.js';
@@ -52,6 +56,33 @@ function isPublicPath(path: string): boolean {
   return PUBLIC_PATHS.has(path);
 }
 
+function isApiPath(reqPath: string): boolean {
+  return reqPath === '/api' || reqPath.startsWith('/api/');
+}
+
+function resolveWebDistDir(override?: string | null): string | null {
+  if (override !== undefined) {
+    if (!override) return null;
+    const resolved = path.resolve(override);
+    return existsSync(path.join(resolved, 'index.html')) ? resolved : null;
+  }
+  if (env.webDistDir) {
+    return existsSync(path.join(env.webDistDir, 'index.html')) ? env.webDistDir : null;
+  }
+  const starts = [process.cwd(), path.dirname(fileURLToPath(import.meta.url))];
+  for (const start of starts) {
+    let current = path.resolve(start);
+    for (let depth = 0; depth < 6; depth += 1) {
+      const candidate = path.join(current, 'apps', 'web', 'dist');
+      if (existsSync(path.join(candidate, 'index.html'))) return candidate;
+      const parent = path.dirname(current);
+      if (parent === current) break;
+      current = parent;
+    }
+  }
+  return null;
+}
+
 export interface BuildAppOptions {
   /** Optional readiness probe override for deterministic outage tests. */
   checkReadiness?: () => Promise<void>;
@@ -59,6 +90,8 @@ export interface BuildAppOptions {
   runMigrations?: (db: Db, log: (msg: string) => void) => Promise<void>;
   /** Optional database loader override for deterministic startup-cleanup tests. */
   loadDb?: () => Promise<Db>;
+  /** Optional static web build directory override (set null to disable static serving). */
+  webDistDir?: string | null;
 }
 
 export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyInstance> {
@@ -97,6 +130,9 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     },
   });
 
+  const webDistDir = resolveWebDistDir(options.webDistDir);
+  const hasStaticWeb = webDistDir !== null;
+
   app.decorateRequest('auth', undefined);
 
   /**
@@ -107,8 +143,10 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
    */
   app.addHook('onRequest', async (request, reply) => {
     if (request.method === 'OPTIONS') return;
-    const path = pathOf(request.url);
-    const publicPath = isPublicPath(path);
+    const reqPath = pathOf(request.url);
+    const isStaticRequest =
+      hasStaticWeb && (request.method === 'GET' || request.method === 'HEAD') && !isApiPath(reqPath);
+    const publicPath = isPublicPath(reqPath) || isStaticRequest;
 
     const header = request.headers.authorization;
     if (!header?.startsWith('Bearer ')) return;
@@ -268,9 +306,52 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
 
   app.addHook('preHandler', async (request) => {
     if (request.method === 'OPTIONS') return;
-    if (isPublicPath(pathOf(request.url))) return;
+    const reqPath = pathOf(request.url);
+    if (isPublicPath(reqPath)) return;
+    if (hasStaticWeb && (request.method === 'GET' || request.method === 'HEAD') && !isApiPath(reqPath)) return;
     requireAuth(request.auth);
   });
+
+  if (hasStaticWeb) {
+    await app.register(fastifyStatic, {
+      root: webDistDir,
+      prefix: '/',
+      wildcard: false,
+      index: ['index.html'],
+      cacheControl: false,
+      setHeaders(res, filePath) {
+        const rel = path.relative(webDistDir, filePath).replace(/\\/g, '/');
+        if (rel === 'index.html') {
+          res.setHeader('Cache-Control', 'no-store');
+        } else if (rel.startsWith('assets/')) {
+          res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        }
+      },
+    });
+
+    app.setNotFoundHandler((request, reply) => {
+      const reqPath = pathOf(request.url);
+      if (isApiPath(reqPath)) {
+        if (!isPublicPath(reqPath) && !request.auth) {
+          return reply.code(401).send({ error: 'Authentication required' });
+        }
+        return reply.code(404).send({
+          statusCode: 404,
+          error: 'Not Found',
+          message: `Route ${request.method}:${reqPath} not found`,
+        });
+      }
+      if (request.method !== 'GET' && request.method !== 'HEAD') {
+        return reply.code(404).send({
+          statusCode: 404,
+          error: 'Not Found',
+          message: `Route ${request.method}:${reqPath} not found`,
+        });
+      }
+      reply.header('Cache-Control', 'no-store');
+      return reply.sendFile('index.html');
+    });
+  }
 
   const loadDb = options.loadDb ?? getDb;
   const runMigrations = options.runMigrations ?? migrate;
@@ -303,7 +384,7 @@ export async function start(options: StartServerOptions = {}): Promise<FastifyIn
 
   try {
     startWorkerImpl(app);
-    await app.listen({ port: options.port ?? env.port, host: options.host ?? '0.0.0.0' });
+    await app.listen({ port: options.port ?? env.port, host: options.host ?? env.host });
     app.log.warn(`CatalogOS API ready on port ${options.port ?? env.port}`);
   } catch (err) {
     await stopWorkerImpl().catch((workerErr) => {

@@ -59,6 +59,7 @@ describe('Phase 3.34 — PostgreSQL Pool Crash & Acquisition Safeguards', () => 
       authSecret: 'a-very-long-unique-production-secret-32chars',
       authMode: 'local',
       webOrigin: 'https://catalog.example.com',
+      databaseUrl: 'postgresql://user:pass@db.example.com:5432/catalogos?sslmode=require',
       supabaseUrl: 'https://example.supabase.co',
       storageDriver: 'supabase',
       supabaseServiceKey: 'service-role-key',

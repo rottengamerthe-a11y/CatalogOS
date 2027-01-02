@@ -103,6 +103,7 @@ export function verifyStorageToken(token: string): { key: string; fileName: stri
 
 export class SupabaseStorage implements StorageDriver {
   readonly kind = 'supabase' as const;
+  private readonly rootUrl: string;
   private readonly baseUrl: string;
   private readonly bucket: string;
   private readonly key: string;
@@ -111,7 +112,8 @@ export class SupabaseStorage implements StorageDriver {
     if (!env.supabaseUrl || !env.supabaseServiceKey) {
       throw new HttpError(500, 'Supabase storage requires SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY');
     }
-    this.baseUrl = `${env.supabaseUrl}/storage/v1`;
+    this.rootUrl = env.supabaseUrl.trim().replace(/\/+$/, '');
+    this.baseUrl = `${this.rootUrl}/storage/v1`;
     this.bucket = env.storageBucket;
     this.key = env.supabaseServiceKey;
     this.timeoutMs = timeoutMs;
@@ -260,7 +262,18 @@ export class SupabaseStorage implements StorageDriver {
     if (typeof body?.signedURL !== 'string' || !body.signedURL) {
       throw new HttpError(502, 'Could not create a download URL (invalid response)');
     }
-    return `${env.supabaseUrl}${body.signedURL}`;
+    const signed = body.signedURL;
+    if (/^https?:\/\//i.test(signed)) {
+      return signed;
+    }
+    if (signed.startsWith('/storage/v1/')) {
+      return `${this.rootUrl}${signed}`;
+    }
+    if (signed.startsWith('storage/v1/')) {
+      return `${this.rootUrl}/${signed}`;
+    }
+    const normalizedPath = signed.startsWith('/') ? signed : `/${signed}`;
+    return `${this.baseUrl}${normalizedPath}`;
   }
 }
 

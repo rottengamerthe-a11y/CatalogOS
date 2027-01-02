@@ -23,6 +23,7 @@ export interface EnvironmentInput {
   authSecret: string;
   authMode: string;
   webOrigin: string;
+  databaseUrl?: string | null;
   supabaseUrl: string | null;
   storageDriver: string;
   supabaseServiceKey: string | null;
@@ -151,6 +152,13 @@ export function assertEnvironment(input: EnvironmentInput): void {
     }
     if (input.storageDriver === 'supabase' && (!input.supabaseUrl || !input.supabaseServiceKey)) {
       problems.push('SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are required when STORAGE_DRIVER=supabase');
+    }
+
+    const databaseUrl = input.databaseUrl?.trim() ?? '';
+    if (!databaseUrl) {
+      problems.push('DATABASE_URL is required in staging and production');
+    } else if (!/^postgres(?:ql)?:\/\/\S+/i.test(databaseUrl)) {
+      problems.push('DATABASE_URL must start with postgres:// or postgresql://');
     }
 
     if (!VALID_AI_PROVIDERS.includes(input.aiProvider)) {
