@@ -63,6 +63,34 @@ describe('Phase 3.45 — SupabaseStorage Resilience & Upload Compensation', () =
     await expect(storage.remove('org/proj/a.pdf')).resolves.toBeUndefined();
   });
 
+  it('normalizes trailing slashes on SUPABASE_URL and prefixes /storage/v1 when signedURL is /object/sign/...', async () => {
+    env.supabaseUrl = 'https://example.supabase.co///';
+    env.supabaseServiceKey = 'test-service-role-key';
+    const storage = new SupabaseStorage(200);
+
+    globalThis.fetch = vi.fn(async (input) => {
+      expect(String(input)).toBe('https://example.supabase.co/storage/v1/object/sign/catalogue-files/org/proj/a.pdf');
+      return new Response(JSON.stringify({ signedURL: '/object/sign/catalogue-files/org/proj/a.pdf?token=abc' }), {
+        status: 200,
+      });
+    }) as typeof fetch;
+
+    await expect(storage.signedUrl('org/proj/a.pdf', 'a.pdf')).resolves.toBe(
+      'https://example.supabase.co/storage/v1/object/sign/catalogue-files/org/proj/a.pdf?token=abc',
+    );
+
+    globalThis.fetch = vi.fn(async () => {
+      return new Response(
+        JSON.stringify({ signedURL: '/storage/v1/object/sign/catalogue-files/org/proj/a.pdf?token=def' }),
+        { status: 200 },
+      );
+    }) as typeof fetch;
+
+    await expect(storage.signedUrl('org/proj/a.pdf', 'a.pdf')).resolves.toBe(
+      'https://example.supabase.co/storage/v1/object/sign/catalogue-files/org/proj/a.pdf?token=def',
+    );
+  });
+
   it('classifies 404, 401/403, 5xx, network errors, and timeouts accurately without masking outages as 404', async () => {
     const storage = makeSupabaseStorage(40);
 

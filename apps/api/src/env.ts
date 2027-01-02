@@ -45,7 +45,9 @@ const rawDbConnectionTimeoutMs = process.env.DB_CONNECTION_TIMEOUT_MS?.trim() ??
 export const env = {
   nodeEnv,
   port: num(process.env.PORT, 4000),
+  host: process.env.HOST?.trim() || '0.0.0.0',
   webOrigin: (process.env.WEB_ORIGIN ?? 'http://localhost:5173').trim().replace(/\/+$/, ''),
+  webDistDir: process.env.WEB_DIST_DIR?.trim() ? path.resolve(process.env.WEB_DIST_DIR.trim()) : null,
   databaseUrl: process.env.DATABASE_URL?.trim() || null,
   dbConnectionTimeoutMs: rawDbConnectionTimeoutMs,
   dbConnectionTimeoutMsValue: parseDbConnectionTimeoutMs(rawDbConnectionTimeoutMs) ?? DEFAULT_DB_CONNECTION_TIMEOUT_MS,
@@ -60,7 +62,7 @@ export const env = {
   // environment. Deployments must provide their own strong secret.
   authSecret: configuredSecret || (developmentOrTest ? DEV_AUTH_SECRET : ''),
   authMode: (process.env.AUTH_MODE ?? 'local') as 'local' | 'supabase',
-  supabaseUrl: process.env.SUPABASE_URL ?? null,
+  supabaseUrl: process.env.SUPABASE_URL?.trim().replace(/\/+$/, '') || null,
   supabaseAnonKey: process.env.SUPABASE_ANON_KEY ?? null,
   supabaseServiceKey: process.env.SUPABASE_SERVICE_ROLE_KEY ?? null,
   storageDriver: (process.env.STORAGE_DRIVER ?? 'local') as 'local' | 'supabase',

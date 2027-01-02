@@ -1,0 +1,9 @@
+node_modules
+.git
+.env*
+apps/api/.var
+apps/web/dist
+benchmark_annotation_prep
+*.pdf
+*.log
+coverage
