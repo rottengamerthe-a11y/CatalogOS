@@ -118,8 +118,11 @@ export class SupabaseStorage implements StorageDriver {
     this.key = env.supabaseServiceKey;
     this.timeoutMs = timeoutMs;
   }
-  private headers(extra: Record<string, string> = {}) {
-    return { Authorization: `Bearer ${this.key}`, apikey: this.key, ...extra };
+  private headers(extra: Record<string, string> = {}): Record<string, string> {
+    const auth: Record<string, string> = this.key.startsWith('sb_secret_')
+      ? {}
+      : { Authorization: `Bearer ${this.key}` };
+    return { ...auth, apikey: this.key, ...extra };
   }
   private mapTransportError(err: unknown, operation: string): HttpError {
     if (err instanceof HttpError) return err;

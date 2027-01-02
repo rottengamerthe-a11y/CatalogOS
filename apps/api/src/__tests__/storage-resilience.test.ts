@@ -91,6 +91,28 @@ describe('Phase 3.45 — SupabaseStorage Resilience & Upload Compensation', () =
     );
   });
 
+  it('omits Authorization Bearer header for sb_secret_ keys and keeps it for legacy JWT keys', async () => {
+    env.supabaseUrl = 'https://example.supabase.co';
+    const seenHeaders: Record<string, string>[] = [];
+    globalThis.fetch = vi.fn(async (_input, init) => {
+      const h = (init?.headers ?? {}) as Record<string, string>;
+      seenHeaders.push(h);
+      return new Response(null, { status: 200 });
+    }) as typeof fetch;
+
+    env.supabaseServiceKey = 'sb_secret_test_key_123';
+    const modernStorage = new SupabaseStorage(200);
+    await modernStorage.put('org/proj/modern.pdf', Buffer.from('pdf'), 'application/pdf');
+    expect(seenHeaders[0]?.apikey).toBe('sb_secret_test_key_123');
+    expect(seenHeaders[0]?.Authorization).toBeUndefined();
+
+    env.supabaseServiceKey = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.legacy';
+    const legacyStorage = new SupabaseStorage(200);
+    await legacyStorage.put('org/proj/legacy.pdf', Buffer.from('pdf'), 'application/pdf');
+    expect(seenHeaders[1]?.apikey).toBe('eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.legacy');
+    expect(seenHeaders[1]?.Authorization).toBe('Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.legacy');
+  });
+
   it('classifies 404, 401/403, 5xx, network errors, and timeouts accurately without masking outages as 404', async () => {
     const storage = makeSupabaseStorage(40);
 
