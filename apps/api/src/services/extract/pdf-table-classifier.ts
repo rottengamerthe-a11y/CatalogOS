@@ -676,41 +676,59 @@ function classifySingleColumn(
       };
     }
 
-    // C.3. Asymmetric trip unit configurations (e.g. "4P 3t", "4P 3d")
+    // C.3. Pole + trip-unit configurations (e.g. "4P 3t", "4P 3d"):
+    // Valid IEC configurations have 1 <= tripUnits <= poles (poles in 1..4).
+    // Reject only impossible/malformed combinations (e.g. 3P 4t, 0P 1t).
     const asymMatch = text.match(ASYMMETRIC_TRIP_PATTERN);
-    if (asymMatch && asymMatch[1] && asymMatch[2] && asymMatch[1] !== asymMatch[2]) {
-      isAmbiguous = true;
-      role = 'ambiguous';
-      confidence = 0.4;
-      warnings.push(
-        `Asymmetric variant configuration in header '${text}' (poles=${asymMatch[1]}, trip_units=${asymMatch[2]}) cannot be safely represented as a standard symmetric variant`,
-      );
-      evidence.push(
-        `Header '${text}' contains asymmetric pole/trip configuration; marked ambiguous to prevent loss of configuration detail`,
-      );
-      return {
-        tableIndex,
-        columnIndex,
-        headerText: joinedHeaderText,
-        headerItemIndices,
-        role,
-        attributeKey: null,
-        variantModifiers,
-        confidence,
-        isAmbiguous,
-        evidence,
-        warnings,
-        dataCellSummary,
-      };
+    if (asymMatch && asymMatch[1] && asymMatch[2]) {
+      const poleNum = Number(asymMatch[1]);
+      const tripNum = Number(asymMatch[2]);
+      const isImpossibleAsym =
+        !Number.isFinite(poleNum) ||
+        !Number.isFinite(tripNum) ||
+        poleNum < 1 ||
+        poleNum > 4 ||
+        tripNum < 1 ||
+        tripNum > poleNum;
+      if (isImpossibleAsym) {
+        isAmbiguous = true;
+        role = 'ambiguous';
+        confidence = 0.4;
+        warnings.push(
+          `Asymmetric variant configuration in header '${text}' (poles=${asymMatch[1]}, trip_units=${asymMatch[2]}) is invalid and cannot be safely represented`,
+        );
+        evidence.push(
+          `Header '${text}' contains invalid pole/trip configuration; marked ambiguous`,
+        );
+        return {
+          tableIndex,
+          columnIndex,
+          headerText: joinedHeaderText,
+          headerItemIndices,
+          role,
+          attributeKey: null,
+          variantModifiers,
+          confidence,
+          isAmbiguous,
+          evidence,
+          warnings,
+          dataCellSummary,
+        };
+      }
     }
 
     // C.4. Compound banner header combining model/banner text with variant expressions
     // e.g. "EZC100N/H 1P/2P" or "EZC100/125B/F/N/H 3P" or "EZC100 1P"
+    // Do NOT trigger when the header stack also contains a specification keyword (e.g. "Rating").
+    const hasSpecInHeaderStack =
+      SPEC_KEYWORD_PATTERN.test(joinedHeaderText) ||
+      candidateTextsToScan.some((t) => SPEC_KEYWORD_PATTERN.test(t) || /^ratings?$/i.test(t.trim()));
     if (
       POLE_VARIANT_PATTERN.test(text) &&
       !STANDALONE_VARIANT_PATTERN.test(text) &&
       !SKU_HEADER_PATTERN.test(text) &&
-      !SPEC_KEYWORD_PATTERN.test(text)
+      !SPEC_KEYWORD_PATTERN.test(text) &&
+      !hasSpecInHeaderStack
     ) {
       isAmbiguous = true;
       role = 'unknown';
@@ -906,24 +924,30 @@ function classifySingleColumn(
     }
   }
 
-  // E.2. Bare Rating / Ratings header (inspect data cell units and context)
-  const isRatingHeader = candidateTextsToScan.some((t) => {
-    const norm = normaliseHeader(t);
-    return norm === 'rating' || norm === 'ratings' || /^ratings?(?:\s*\(.*?\))?$/i.test(t.trim());
-  });
+  // E.2. Bare Rating / Ratings header (or merged banner ending with standalone "Rating")
+  const isRatingHeader =
+    candidateTextsToScan.some((t) => {
+      const norm = normaliseHeader(t);
+      return norm === 'rating' || norm === 'ratings' || /^ratings?(?:\s*\(.*?\))?$/i.test(t.trim());
+    }) || /\bratings?$/i.test(joinedHeaderText.trim());
 
   if (isRatingHeader) {
     const currentCount = dataValues.filter((v) => CURRENT_UNIT_PATTERN.test(v)).length;
     const voltageCount = dataValues.filter((v) => VOLTAGE_UNIT_PATTERN.test(v)).length;
     const powerCount = dataValues.filter((v) => POWER_UNIT_PATTERN.test(v)).length;
     const kaCount = dataValues.filter((v) => KA_UNIT_PATTERN.test(v)).length;
+    const ampRatio = dataValues.length > 0 ? currentCount / dataValues.length : 0;
 
     const hasHeaderCurrent = HEADER_CURRENT_UNIT_PATTERN.test(joinedHeaderText);
     const hasHeaderVoltage = HEADER_VOLTAGE_UNIT_PATTERN.test(joinedHeaderText);
     const hasHeaderPower = HEADER_POWER_UNIT_PATTERN.test(joinedHeaderText);
-    const hasHeaderKa = HEADER_KA_UNIT_PATTERN.test(joinedHeaderText);
+    const hasHeaderKa =
+      HEADER_KA_UNIT_PATTERN.test(joinedHeaderText) &&
+      !/\bratings?$/i.test(joinedHeaderText.trim());
 
-    const hasKaEvidence = hasHeaderKa || kaCount > 0;
+    // Only treat kA as breaking-capacity ambiguity when it is NOT overwhelmed by >= 70% pure Ampere cells
+    // (which occurs when a single trailing next-table banner row is absorbed into col 0).
+    const hasKaEvidence = (hasHeaderKa || kaCount > 0) && !(ampRatio >= 0.7 && kaCount <= 1);
 
     // Conservative handling for kA under bare Rating:
     // In circuit-breaker catalogues, kA can represent short-circuit breaking capacity (Icu/Ics).

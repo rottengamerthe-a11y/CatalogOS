@@ -1,0 +1,731 @@
+{
+  "evaluated_at_utc": "2027-01-02T14:58:55.673Z",
+  "base_commit": "721528a3081c2a282712c2b105e6f6e97f936c61",
+  "dataset_version": "realworld-v2.0.0-provisional",
+  "page_indexing_note": "SourceLocator.page in apps/api/src/services/extract/pdf.ts is 1-indexed (matches pdf_page_number).",
+  "provenance_audit": {
+    "legrand-dpx3-250tm": {
+      "totalEmitted": 88,
+      "mappedToAnnotatedPages": 86,
+      "onUnannotatedPages": 2,
+      "missingPageProvenanceCount": 0,
+      "missingPageSampleSkus": []
+    },
+    "schneider-easypact-ezc": {
+      "totalEmitted": 294,
+      "mappedToAnnotatedPages": 119,
+      "onUnannotatedPages": 175,
+      "missingPageProvenanceCount": 0,
+      "missingPageSampleSkus": []
+    }
+  },
+  "provenance_completeness": {
+    "mapped_products_total": 205,
+    "products_with_valid_page": 205,
+    "products_with_page_and_evidence": 205,
+    "products_pct_complete": 100,
+    "mapped_attributes_total": 581,
+    "attributes_with_valid_page": 581,
+    "attributes_with_page_and_evidence": 581,
+    "attributes_pct_complete": 100
+  },
+  "overall_sku": {
+    "strict": {
+      "tp": 205,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1,
+      "recall": 1,
+      "f1": 1
+    },
+    "normalized_whitespace_collapsed": {
+      "tp": 205,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1,
+      "recall": 1,
+      "f1": 1
+    }
+  },
+  "per_page": [
+    {
+      "document_id": "legrand-dpx3-250tm",
+      "pdf_page_index": 0,
+      "pdf_page_number": 1,
+      "printed_page_label": null,
+      "page_status": "HAS_PRODUCT_RECORDS",
+      "gt_count": 26,
+      "pred_count": 26,
+      "strict": {
+        "tp": 26,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1,
+        "recall": 1,
+        "f1": 1
+      },
+      "normalized": {
+        "tp": 26,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1,
+        "recall": 1,
+        "f1": 1
+      },
+      "fp_skus_normalized": [],
+      "fn_skus_normalized": []
+    },
+    {
+      "document_id": "legrand-dpx3-250tm",
+      "pdf_page_index": 7,
+      "pdf_page_number": 8,
+      "printed_page_label": null,
+      "page_status": "HAS_PRODUCT_RECORDS",
+      "gt_count": 43,
+      "pred_count": 43,
+      "strict": {
+        "tp": 43,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1,
+        "recall": 1,
+        "f1": 1
+      },
+      "normalized": {
+        "tp": 43,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1,
+        "recall": 1,
+        "f1": 1
+      },
+      "fp_skus_normalized": [],
+      "fn_skus_normalized": []
+    },
+    {
+      "document_id": "legrand-dpx3-250tm",
+      "pdf_page_index": 8,
+      "pdf_page_number": 9,
+      "printed_page_label": null,
+      "page_status": "HAS_PRODUCT_RECORDS",
+      "gt_count": 17,
+      "pred_count": 17,
+      "strict": {
+        "tp": 17,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1,
+        "recall": 1,
+        "f1": 1
+      },
+      "normalized": {
+        "tp": 17,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1,
+        "recall": 1,
+        "f1": 1
+      },
+      "fp_skus_normalized": [],
+      "fn_skus_normalized": []
+    },
+    {
+      "document_id": "legrand-dpx3-250tm",
+      "pdf_page_index": 9,
+      "pdf_page_number": 10,
+      "printed_page_label": null,
+      "page_status": "NO_PRODUCT_RECORD",
+      "gt_count": 0,
+      "pred_count": 0,
+      "strict": {
+        "tp": 0,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1,
+        "recall": 1,
+        "f1": 1
+      },
+      "normalized": {
+        "tp": 0,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1,
+        "recall": 1,
+        "f1": 1
+      },
+      "fp_skus_normalized": [],
+      "fn_skus_normalized": []
+    },
+    {
+      "document_id": "schneider-easypact-ezc",
+      "pdf_page_index": 3,
+      "pdf_page_number": 4,
+      "printed_page_label": "2",
+      "page_status": "NO_PRODUCT_RECORD",
+      "gt_count": 0,
+      "pred_count": 0,
+      "strict": {
+        "tp": 0,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1,
+        "recall": 1,
+        "f1": 1
+      },
+      "normalized": {
+        "tp": 0,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1,
+        "recall": 1,
+        "f1": 1
+      },
+      "fp_skus_normalized": [],
+      "fn_skus_normalized": []
+    },
+    {
+      "document_id": "schneider-easypact-ezc",
+      "pdf_page_index": 55,
+      "pdf_page_number": 56,
+      "printed_page_label": "B-14",
+      "page_status": "NO_PRODUCT_RECORD",
+      "gt_count": 0,
+      "pred_count": 0,
+      "strict": {
+        "tp": 0,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1,
+        "recall": 1,
+        "f1": 1
+      },
+      "normalized": {
+        "tp": 0,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1,
+        "recall": 1,
+        "f1": 1
+      },
+      "fp_skus_normalized": [],
+      "fn_skus_normalized": []
+    },
+    {
+      "document_id": "schneider-easypact-ezc",
+      "pdf_page_index": 67,
+      "pdf_page_number": 68,
+      "printed_page_label": "B-26",
+      "page_status": "NO_PRODUCT_RECORD",
+      "gt_count": 0,
+      "pred_count": 0,
+      "strict": {
+        "tp": 0,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1,
+        "recall": 1,
+        "f1": 1
+      },
+      "normalized": {
+        "tp": 0,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1,
+        "recall": 1,
+        "f1": 1
+      },
+      "fp_skus_normalized": [],
+      "fn_skus_normalized": []
+    },
+    {
+      "document_id": "schneider-easypact-ezc",
+      "pdf_page_index": 71,
+      "pdf_page_number": 72,
+      "printed_page_label": "C-2",
+      "page_status": "HAS_PRODUCT_RECORDS",
+      "gt_count": 37,
+      "pred_count": 37,
+      "strict": {
+        "tp": 37,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1,
+        "recall": 1,
+        "f1": 1
+      },
+      "normalized": {
+        "tp": 37,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1,
+        "recall": 1,
+        "f1": 1
+      },
+      "fp_skus_normalized": [],
+      "fn_skus_normalized": []
+    },
+    {
+      "document_id": "schneider-easypact-ezc",
+      "pdf_page_index": 72,
+      "pdf_page_number": 73,
+      "printed_page_label": "C-3",
+      "page_status": "HAS_PRODUCT_RECORDS",
+      "gt_count": 49,
+      "pred_count": 49,
+      "strict": {
+        "tp": 49,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1,
+        "recall": 1,
+        "f1": 1
+      },
+      "normalized": {
+        "tp": 49,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1,
+        "recall": 1,
+        "f1": 1
+      },
+      "fp_skus_normalized": [],
+      "fn_skus_normalized": []
+    },
+    {
+      "document_id": "schneider-easypact-ezc",
+      "pdf_page_index": 73,
+      "pdf_page_number": 74,
+      "printed_page_label": "C-4",
+      "page_status": "HAS_PRODUCT_RECORDS",
+      "gt_count": 22,
+      "pred_count": 22,
+      "strict": {
+        "tp": 22,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1,
+        "recall": 1,
+        "f1": 1
+      },
+      "normalized": {
+        "tp": 22,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1,
+        "recall": 1,
+        "f1": 1
+      },
+      "fp_skus_normalized": [],
+      "fn_skus_normalized": []
+    },
+    {
+      "document_id": "schneider-easypact-ezc",
+      "pdf_page_index": 81,
+      "pdf_page_number": 82,
+      "printed_page_label": "C-12",
+      "page_status": "HAS_PRODUCT_RECORDS",
+      "gt_count": 11,
+      "pred_count": 11,
+      "strict": {
+        "tp": 11,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1,
+        "recall": 1,
+        "f1": 1
+      },
+      "normalized": {
+        "tp": 11,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1,
+        "recall": 1,
+        "f1": 1
+      },
+      "fp_skus_normalized": [],
+      "fn_skus_normalized": []
+    }
+  ],
+  "product_family_metrics": {
+    "gt_non_null_matched_tps": 145,
+    "exact_match_count": 119,
+    "exact_accuracy": 0.8207,
+    "normalized_match_count": 119,
+    "normalized_accuracy": 0.8207,
+    "predicted_null_or_empty_count": 0,
+    "gt_null_matched_tps": 60,
+    "grouped_pairs": [
+      {
+        "key": "schneider-easypact-ezc | EasyPact EZC100H | \"EasyPact EZC100H\"",
+        "count": 37
+      },
+      {
+        "key": "legrand-dpx3-250tm | DPX³ 250 | \"Circuit breakers\"",
+        "count": 24
+      },
+      {
+        "key": "schneider-easypact-ezc | EasyPact EZC100N | \"EasyPact EZC100N\"",
+        "count": 22
+      },
+      {
+        "key": "schneider-easypact-ezc | EasyPact EZC100/125F | \"EasyPact EZC100/125F\"",
+        "count": 14
+      },
+      {
+        "key": "schneider-easypact-ezc | EasyPact EZC100/125N | \"EasyPact EZC100/125N\"",
+        "count": 14
+      },
+      {
+        "key": "schneider-easypact-ezc | EasyPact EZC100/125H | \"EasyPact EZC100/125H\"",
+        "count": 14
+      },
+      {
+        "key": "schneider-easypact-ezc | EasyPact EZC100B | \"EasyPact EZC100B\"",
+        "count": 7
+      },
+      {
+        "key": "schneider-easypact-ezc | EasyPact EZC400N | \"EasyPact EZC400N\"",
+        "count": 6
+      },
+      {
+        "key": "schneider-easypact-ezc | EasyPact EZC400H | \"EasyPact EZC400H\"",
+        "count": 5
+      },
+      {
+        "key": "legrand-dpx3-250tm | DPX³-I 250 | \"Switches\"",
+        "count": 2
+      }
+    ]
+  },
+  "per_attribute_key_breakdown": [
+    {
+      "key": "poles",
+      "gt_all": 153,
+      "gt_matched_tps": 153,
+      "pred_matched_tps": 149,
+      "key_tp": 149,
+      "key_raw_tp": 149,
+      "key_norm_tp": 149,
+      "key_norm_cond_tp": 149,
+      "gt_with_condition": 0,
+      "gt_with_condition_pred_empty": 0
+    },
+    {
+      "key": "rated_current",
+      "gt_all": 146,
+      "gt_matched_tps": 146,
+      "pred_matched_tps": 146,
+      "key_tp": 146,
+      "key_raw_tp": 145,
+      "key_norm_tp": 146,
+      "key_norm_cond_tp": 146,
+      "gt_with_condition": 0,
+      "gt_with_condition_pred_empty": 0
+    },
+    {
+      "key": "breaking_capacity",
+      "gt_all": 143,
+      "gt_matched_tps": 143,
+      "pred_matched_tps": 143,
+      "key_tp": 143,
+      "key_raw_tp": 24,
+      "key_norm_tp": 143,
+      "key_norm_cond_tp": 143,
+      "gt_with_condition": 119,
+      "gt_with_condition_pred_empty": 0
+    },
+    {
+      "key": "trip_unit",
+      "gt_all": 119,
+      "gt_matched_tps": 119,
+      "pred_matched_tps": 119,
+      "key_tp": 119,
+      "key_raw_tp": 119,
+      "key_norm_tp": 0,
+      "key_norm_cond_tp": 0,
+      "gt_with_condition": 0,
+      "gt_with_condition_pred_empty": 0
+    },
+    {
+      "key": "voltage_rating",
+      "gt_all": 18,
+      "gt_matched_tps": 18,
+      "pred_matched_tps": 18,
+      "key_tp": 18,
+      "key_raw_tp": 17,
+      "key_norm_tp": 4,
+      "key_norm_cond_tp": 4,
+      "gt_with_condition": 0,
+      "gt_with_condition_pred_empty": 0
+    },
+    {
+      "key": "maximum_power",
+      "gt_all": 14,
+      "gt_matched_tps": 14,
+      "pred_matched_tps": 0,
+      "key_tp": 0,
+      "key_raw_tp": 0,
+      "key_norm_tp": 0,
+      "key_norm_cond_tp": 0,
+      "gt_with_condition": 0,
+      "gt_with_condition_pred_empty": 0
+    },
+    {
+      "key": "key_code",
+      "gt_all": 10,
+      "gt_matched_tps": 10,
+      "pred_matched_tps": 0,
+      "key_tp": 0,
+      "key_raw_tp": 0,
+      "key_norm_tp": 0,
+      "key_norm_cond_tp": 0,
+      "gt_with_condition": 0,
+      "gt_with_condition_pred_empty": 0
+    },
+    {
+      "key": "opening_time",
+      "gt_all": 8,
+      "gt_matched_tps": 8,
+      "pred_matched_tps": 0,
+      "key_tp": 0,
+      "key_raw_tp": 0,
+      "key_norm_tp": 0,
+      "key_norm_cond_tp": 0,
+      "gt_with_condition": 0,
+      "gt_with_condition_pred_empty": 0
+    },
+    {
+      "key": "ip_rating",
+      "gt_all": 4,
+      "gt_matched_tps": 4,
+      "pred_matched_tps": 3,
+      "key_tp": 3,
+      "key_raw_tp": 3,
+      "key_norm_tp": 3,
+      "key_norm_cond_tp": 3,
+      "gt_with_condition": 0,
+      "gt_with_condition_pred_empty": 0
+    },
+    {
+      "key": "pack_quantity",
+      "gt_all": 3,
+      "gt_matched_tps": 3,
+      "pred_matched_tps": 3,
+      "key_tp": 3,
+      "key_raw_tp": 3,
+      "key_norm_tp": 3,
+      "key_norm_cond_tp": 3,
+      "gt_with_condition": 0,
+      "gt_with_condition_pred_empty": 0
+    },
+    {
+      "key": "cable_cross_section_flex",
+      "gt_all": 2,
+      "gt_matched_tps": 2,
+      "pred_matched_tps": 0,
+      "key_tp": 0,
+      "key_raw_tp": 0,
+      "key_norm_tp": 0,
+      "key_norm_cond_tp": 0,
+      "gt_with_condition": 0,
+      "gt_with_condition_pred_empty": 0
+    },
+    {
+      "key": "cable_cross_section_rigid",
+      "gt_all": 2,
+      "gt_matched_tps": 2,
+      "pred_matched_tps": 0,
+      "key_tp": 0,
+      "key_raw_tp": 0,
+      "key_norm_tp": 0,
+      "key_norm_cond_tp": 0,
+      "gt_with_condition": 0,
+      "gt_with_condition_pred_empty": 0
+    }
+  ],
+  "value_mismatch_samples": [
+    {
+      "example": "trip_unit | gt=\"With thermal magnetic trip unit\" (norm=thermal_magnetic) | pred_raw=\"With thermal magnetic trip unit\" (val=\"thermal magnetic\", unit=null, norm=thermal magnetic)",
+      "count": 119
+    },
+    {
+      "example": "voltage_rating | gt=\"12 Vac and dc\" (norm=12) | pred_raw=\"12 Vac and dc\" (val=\"12 Vac and dc\", unit=\"V\", norm=12 v)",
+      "count": 2
+    },
+    {
+      "example": "voltage_rating | gt=\"24 Vac and dc\" (norm=24) | pred_raw=\"24 Vac and dc\" (val=\"24 Vac and dc\", unit=\"V\", norm=24 v)",
+      "count": 2
+    },
+    {
+      "example": "voltage_rating | gt=\"48 Vac and dc\" (norm=48) | pred_raw=\"48 Vac and dc\" (val=\"48 Vac and dc\", unit=\"V\", norm=48 v)",
+      "count": 2
+    },
+    {
+      "example": "voltage_rating | gt=\"110÷130 Vac\" (norm=110) | pred_raw=\"110÷130 Vac\" (val=\"110÷130 Vac\", unit=\"V\", norm=110 v)",
+      "count": 1
+    },
+    {
+      "example": "voltage_rating | gt=\"220÷277 Vac\" (norm=220) | pred_raw=\"220÷277 Vac\" (val=\"220÷277 Vac\", unit=\"V\", norm=220 v)",
+      "count": 1
+    },
+    {
+      "example": "voltage_rating | gt=\"380÷480 Vac\" (norm=380) | pred_raw=\"380÷480 Vac\" (val=\"380÷480 Vac\", unit=\"V\", norm=380 v)",
+      "count": 1
+    },
+    {
+      "example": "voltage_rating | gt=\"110÷130 Vac and dc\" (norm=110) | pred_raw=\"110÷130 Vac and dc\" (val=\"110÷130 Vac and dc\", unit=\"V\", norm=110 v)",
+      "count": 1
+    },
+    {
+      "example": "voltage_rating | gt=\"220÷240 Vac\" (norm=220) | pred_raw=\"220÷240 Vac\" (val=\"220÷240 Vac\", unit=\"V\", norm=220 v)",
+      "count": 1
+    },
+    {
+      "example": "voltage_rating | gt=\"380÷415 Vac\" (norm=380) | pred_raw=\"380÷415 Vac\" (val=\"380÷415 Vac\", unit=\"V\", norm=380 v)",
+      "count": 1
+    }
+  ],
+  "condition_mismatch_samples": [],
+  "missed_sku_summary": [],
+  "raw_samples": {
+    "leg_p01": {
+      "sku": "4 202 05",
+      "name": "Circuit breakers",
+      "category": null,
+      "productFamily": "Circuit breakers",
+      "nameResolutionStatus": "family_fallback",
+      "confidence": 0.852,
+      "locator": {
+        "page": 1,
+        "sheet": "P1-T2",
+        "row": 5
+      },
+      "attributes": [
+        {
+          "key": "poles",
+          "label": "Number of poles",
+          "value": "3",
+          "rawValue": "3P",
+          "unit": null,
+          "conditions": null,
+          "conditionSignature": null,
+          "sourceContext": "100 | 4 202 05 | 4 202 15 | 4 202 35 | 4 202 45",
+          "locator": {
+            "page": 1,
+            "sheet": "P1-T2",
+            "row": 5
+          }
+        },
+        {
+          "key": "current",
+          "label": "Rated current",
+          "value": "100",
+          "rawValue": "100",
+          "unit": "A",
+          "conditions": null,
+          "conditionSignature": "",
+          "sourceContext": "100 | 4 202 05 | 4 202 15 | 4 202 35 | 4 202 45",
+          "locator": {
+            "page": 1,
+            "sheet": "P1-T2",
+            "row": 5
+          }
+        },
+        {
+          "key": "breaking_capacity",
+          "label": "Breaking capacity",
+          "value": "25",
+          "rawValue": "25 kA",
+          "unit": "kA",
+          "conditions": null,
+          "conditionSignature": null,
+          "sourceContext": "P1-T2-R2/P1-T2-R2-C2: 25 kA ; 100 | 4 202 05 | 4 202 15 | 4 202 35 | 4 202 45",
+          "locator": {
+            "page": 1,
+            "sheet": "P1-T2",
+            "row": 5
+          }
+        }
+      ],
+      "sourcesCount": 7
+    },
+    "sch_p72": {
+      "sku": "EZC100N1015",
+      "name": "EasyPact EZC100N 1P 18 kA 220/240 V",
+      "category": null,
+      "productFamily": "EasyPact EZC100N",
+      "nameResolutionStatus": "family_fallback",
+      "confidence": 0.87,
+      "locator": {
+        "page": 72,
+        "sheet": "P72-T0",
+        "row": 4
+      },
+      "attributes": [
+        {
+          "key": "poles",
+          "label": "Number of poles",
+          "value": "1",
+          "rawValue": "1P 1t",
+          "unit": null,
+          "conditions": null,
+          "conditionSignature": null,
+          "sourceContext": "15 A | EZC100N1015",
+          "locator": {
+            "page": 72,
+            "sheet": "P72-T0",
+            "row": 4
+          }
+        },
+        {
+          "key": "current",
+          "label": "Rated current",
+          "value": "15",
+          "rawValue": "15 A",
+          "unit": "A",
+          "conditions": null,
+          "conditionSignature": "",
+          "sourceContext": "15 A | EZC100N1015",
+          "locator": {
+            "page": 72,
+            "sheet": "P72-T0",
+            "row": 4
+          }
+        },
+        {
+          "key": "breaking_capacity",
+          "label": "Breaking capacity",
+          "value": "18",
+          "rawValue": "EasyPact EZC100N 1P 18 kA 220/240 V",
+          "unit": "kA",
+          "conditions": {
+            "voltage": "220/240 V"
+          },
+          "conditionSignature": "voltage=220/240 V",
+          "sourceContext": "EasyPact EZC100N 1P 18 kA 220/240 V [banner P72-T0 row 1]",
+          "locator": {
+            "page": 72,
+            "sheet": "P72-T0",
+            "row": 1
+          }
+        },
+        {
+          "key": "trip_unit",
+          "label": "Trip unit",
+          "value": "thermal magnetic",
+          "rawValue": "With thermal magnetic trip unit",
+          "unit": null,
+          "conditions": null,
+          "conditionSignature": "",
+          "sourceContext": "With thermal magnetic trip unit [banner P72-T0 row 2]",
+          "locator": {
+            "page": 72,
+            "sheet": "P72-T0",
+            "row": 2
+          }
+        }
+      ],
+      "sourcesCount": 8
+    }
+  }
+}

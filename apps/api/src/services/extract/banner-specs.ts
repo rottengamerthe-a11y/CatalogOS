@@ -13,6 +13,7 @@ export interface BannerSpecCandidate {
   sourcePage: number;
   sourceTableId: string;
   sourceRowIndex: number; // 0-based
+  pole?: string;
   conditions?: Record<string, string>;
   conditionSignature?: string;
 }
@@ -21,6 +22,7 @@ export interface TableBannerSpecs {
   tableId: string;
   page: number;
   breakingCapacity: BannerSpecCandidate | null;
+  breakingCapacitiesByPole?: Map<string, BannerSpecCandidate>;
   tripUnit: BannerSpecCandidate | null;
 }
 
@@ -32,6 +34,7 @@ export interface BannerConditionContextInput {
 }
 
 const BANNER_KA_RE = /(?<![~≈<>±\d.])(\d+(?:[.,]\d+)?)\s*kA\b/gi;
+const BANNER_POLE_KA_RE = /\b([1-4])\s*P\s+(\d+(?:[.,]\d+)?)\s*kA\b/gi;
 const BANNER_TRIP_UNIT_RE = /\bWith\s+([a-z][a-z\s-]{2,35}?)\s+trip\s+unit\b/i;
 const BANNER_VOLTAGE_RE = /\b(\d+(?:\s*\/\s*\d+)?\s*V(?:AC|DC|~)?)\b/i;
 
@@ -91,6 +94,7 @@ export function extractTableBannerSpecs(
   const preDataRows = rows.filter((r) => r.rowIndex < firstDataRowIdx);
 
   const bcCandidates: BannerSpecCandidate[] = [];
+  const poleScopedBcCandidates: BannerSpecCandidate[] = [];
   const tuCandidates: BannerSpecCandidate[] = [];
 
   const scanText = (
@@ -107,19 +111,46 @@ export function extractTableBannerSpecs(
     const vMatch = trimmed.match(BANNER_VOLTAGE_RE);
     const voltage = vMatch ? vMatch[1]!.replace(/\s+/g, ' ').trim() : null;
 
-    for (const m of trimmed.matchAll(BANNER_KA_RE)) {
-      const val = m[1]!.replace(',', '.');
-      const conds = voltage ? { voltage } : undefined;
-      bcCandidates.push({
-        key: 'breaking_capacity',
-        value: val,
-        unit: 'kA',
-        rawValue: trimmed,
-        sourcePage: srcPage,
-        sourceTableId: srcTableId,
-        sourceRowIndex: srcRowIndex,
-        ...(conds ? { conditions: conds, conditionSignature: buildConditionSignature(conds) } : {}),
-      });
+    const allKa = Array.from(trimmed.matchAll(BANNER_KA_RE));
+    const poleKa = Array.from(trimmed.matchAll(BANNER_POLE_KA_RE));
+    const distinctPoles = new Set(poleKa.map((m) => `${m[1]!}P`));
+    const isCleanlyPoleScoped =
+      allKa.length >= 2 &&
+      poleKa.length === allKa.length &&
+      distinctPoles.size === poleKa.length;
+
+    if (isCleanlyPoleScoped) {
+      for (const m of poleKa) {
+        const pole = `${m[1]!}P`;
+        const val = m[2]!.replace(',', '.');
+        const conds = voltage ? { voltage } : undefined;
+        poleScopedBcCandidates.push({
+          key: 'breaking_capacity',
+          value: val,
+          unit: 'kA',
+          rawValue: trimmed,
+          sourcePage: srcPage,
+          sourceTableId: srcTableId,
+          sourceRowIndex: srcRowIndex,
+          pole,
+          ...(conds ? { conditions: conds, conditionSignature: buildConditionSignature(conds) } : {}),
+        });
+      }
+    } else {
+      for (const m of allKa) {
+        const val = m[1]!.replace(',', '.');
+        const conds = voltage ? { voltage } : undefined;
+        bcCandidates.push({
+          key: 'breaking_capacity',
+          value: val,
+          unit: 'kA',
+          rawValue: trimmed,
+          sourcePage: srcPage,
+          sourceTableId: srcTableId,
+          sourceRowIndex: srcRowIndex,
+          ...(conds ? { conditions: conds, conditionSignature: buildConditionSignature(conds) } : {}),
+        });
+      }
     }
 
     const tuMatch = trimmed.match(BANNER_TRIP_UNIT_RE);
@@ -129,7 +160,7 @@ export function extractTableBannerSpecs(
         key: 'trip_unit',
         value: baseType,
         unit: null,
-        rawValue: trimmed,
+        rawValue: tuMatch[0]!.trim(),
         sourcePage: srcPage,
         sourceTableId: srcTableId,
         sourceRowIndex: srcRowIndex,
@@ -180,7 +211,7 @@ export function extractTableBannerSpecs(
           key: 'trip_unit',
           value: tuMatch[1]!.replace(/\s+/g, ' ').trim().toLowerCase(),
           unit: null,
-          rawValue: inheritedBanner.text,
+          rawValue: tuMatch[0]!.trim(),
           sourcePage: inheritedBanner.page,
           sourceTableId: srcTableId,
           sourceRowIndex: srcRowIndex,
@@ -194,10 +225,37 @@ export function extractTableBannerSpecs(
   const distinctBc = new Set(bcCandidates.map((c) => `${c.value}::${c.conditionSignature ?? ''}`));
   const breakingCapacity = distinctBc.size === 1 ? bcCandidates[0]! : null;
 
+  const breakingCapacitiesByPole = new Map<string, BannerSpecCandidate>();
+  if (breakingCapacity === null && bcCandidates.length === 0 && poleScopedBcCandidates.length >= 2) {
+    const byPole = new Map<string, BannerSpecCandidate[]>();
+    for (const c of poleScopedBcCandidates) {
+      if (!c.pole) continue;
+      const list = byPole.get(c.pole) ?? [];
+      list.push(c);
+      byPole.set(c.pole, list);
+    }
+    let allAgree = true;
+    for (const [pole, list] of byPole.entries()) {
+      const distinct = new Set(list.map((c) => `${c.value}::${c.conditionSignature ?? ''}`));
+      if (distinct.size !== 1) {
+        allAgree = false;
+        break;
+      }
+      breakingCapacitiesByPole.set(pole, list[0]!);
+    }
+    if (!allAgree) breakingCapacitiesByPole.clear();
+  }
+
   const distinctTu = new Set(tuCandidates.map((c) => c.value));
   const tripUnit = distinctTu.size === 1 ? tuCandidates[0]! : null;
 
-  return { tableId, page, breakingCapacity, tripUnit };
+  return {
+    tableId,
+    page,
+    breakingCapacity,
+    ...(breakingCapacitiesByPole.size > 0 ? { breakingCapacitiesByPole } : {}),
+    tripUnit,
+  };
 }
 
 /**
@@ -212,8 +270,18 @@ export function applyBannerSpecsToFields(
 ): void {
   if (!bannerSpecs) return;
 
-  if (bannerSpecs.breakingCapacity && !fieldsByKey.has('breaking_capacity')) {
-    const bc = bannerSpecs.breakingCapacity;
+  let resolvedBc = bannerSpecs.breakingCapacity;
+  if (!resolvedBc && bannerSpecs.breakingCapacitiesByPole && bannerSpecs.breakingCapacitiesByPole.size > 0) {
+    const skuCol = skuColumnIndex !== null ? colClassByIdx.get(skuColumnIndex) : undefined;
+    const poleMatch = skuCol?.headerText?.match(/\b([1-4])\s*P\b/i);
+    const poleKey = poleMatch ? `${poleMatch[1]!}P` : (fieldsByKey.get('poles')?.value ? `${fieldsByKey.get('poles')!.value}P` : null);
+    if (poleKey) {
+      resolvedBc = bannerSpecs.breakingCapacitiesByPole.get(poleKey) ?? null;
+    }
+  }
+
+  if (resolvedBc && !fieldsByKey.has('breaking_capacity')) {
+    const bc = resolvedBc;
     const def = ATTRIBUTE_BY_KEY['breaking_capacity'];
     if (def) {
       fieldsByKey.set('breaking_capacity', {
@@ -242,21 +310,13 @@ export function applyBannerSpecsToFields(
     const tu = bannerSpecs.tripUnit;
     const def = ATTRIBUTE_BY_KEY['trip_unit'];
     if (def) {
-      let value = tu.value;
-      const skuCol = skuColumnIndex !== null ? colClassByIdx.get(skuColumnIndex) : undefined;
-      if (skuCol && !skuCol.isAmbiguous && skuCol.role === 'sku' && skuCol.headerText) {
-        const tripTok = skuCol.headerText.match(/\b([1-4]t)\b/i);
-        if (tripTok) {
-          value = `${value} (${tripTok[1]!.toLowerCase()})`;
-        }
-      }
       fieldsByKey.set('trip_unit', {
         key: def.key,
         label: def.label,
         group: def.group,
         unit: null,
         dataType: def.dataType,
-        value,
+        value: tu.value,
         rawValue: tu.rawValue,
         sourceContext: `${tu.rawValue} [banner ${tu.sourceTableId} row ${tu.sourceRowIndex + 1}]`.slice(0, 800),
         confidence: 0.9,

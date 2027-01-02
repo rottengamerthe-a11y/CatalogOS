@@ -1,0 +1,161 @@
+{
+  "manifest_version": "1.0.0",
+  "phase": "3.68",
+  "selection_basis": "Source-only inspection via pdfjs-dist getTextContent/getMetadata; zero CatalogOS extractor runs.",
+  "documents": [
+    {
+      "document_id": "legrand-dpx3-250tm",
+      "manufacturer": "Legrand",
+      "source_pdf_filename": "F01364EN06_DPX3_250TM.pdf",
+      "source_pdf_sha256": "AEA95F2C74C42E5FCACDFACA935D5454DCDA69CE94200D612C5A268596441334",
+      "source_bytes": 1574059,
+      "total_pages": 14,
+      "git_tracked_in_repo": true,
+      "reference_location_note": "apps/api/src/__tests__/fixtures/F01364EN06_DPX3_250TM.pdf"
+    },
+    {
+      "document_id": "schneider-easypact-ezc",
+      "manufacturer": "Schneider Electric",
+      "source_pdf_filename": "LVED212091EN-EZC-catalog-2024-09-24.pdf",
+      "source_pdf_sha256": "E16607C1526EEB78A70FEC680DC45227DC2827743BD5A6554B4DC0AF2C633D53",
+      "source_bytes": 12832255,
+      "total_pages": 86,
+      "git_tracked_in_repo": false,
+      "reference_location_note": "Local untracked source file in D:\\CatalogOS\\apps\\api\\.var\\storage\\repro\\... (do not copy into git)"
+    }
+  ],
+  "selected_pages": [
+    {
+      "selection_id": "LEG-P01",
+      "document_id": "legrand-dpx3-250tm",
+      "manufacturer": "Legrand",
+      "source_pdf_filename": "F01364EN06_DPX3_250TM.pdf",
+      "source_pdf_sha256": "AEA95F2C74C42E5FCACDFACA935D5454DCDA69CE94200D612C5A268596441334",
+      "pdf_page_index": 0,
+      "pdf_page_number": 1,
+      "printed_page_label": null,
+      "expected_page_role": "negative_control",
+      "selection_rationale": "Dimensional drawings for fixed version and front terminals; verifies non-ordering mechanical drawing pages do not emit false SKUs."
+    },
+    {
+      "selection_id": "LEG-P08",
+      "document_id": "legrand-dpx3-250tm",
+      "manufacturer": "Legrand",
+      "source_pdf_filename": "F01364EN06_DPX3_250TM.pdf",
+      "source_pdf_sha256": "AEA95F2C74C42E5FCACDFACA935D5454DCDA69CE94200D612C5A268596441334",
+      "pdf_page_index": 7,
+      "pdf_page_number": 8,
+      "printed_page_label": null,
+      "expected_page_role": "positive_or_accessory_ref",
+      "selection_rationale": "Contains Legrand reference codes (e.g., ref. 4 201 68, 4 201 69, EL43525, EL43363) in accessory/handle descriptions."
+    },
+    {
+      "selection_id": "LEG-P09",
+      "document_id": "legrand-dpx3-250tm",
+      "manufacturer": "Legrand",
+      "source_pdf_filename": "F01364EN06_DPX3_250TM.pdf",
+      "source_pdf_sha256": "AEA95F2C74C42E5FCACDFACA935D5454DCDA69CE94200D612C5A268596441334",
+      "pdf_page_index": 8,
+      "pdf_page_number": 9,
+      "printed_page_label": null,
+      "expected_page_role": "technical_spec_table",
+      "selection_rationale": "Technical specification table (Cu/Al cross-sections, ratings) testing whether non-SKU spec tables are distinguished from orderable SKUs."
+    },
+    {
+      "selection_id": "LEG-P10",
+      "document_id": "legrand-dpx3-250tm",
+      "manufacturer": "Legrand",
+      "source_pdf_filename": "F01364EN06_DPX3_250TM.pdf",
+      "source_pdf_sha256": "AEA95F2C74C42E5FCACDFACA935D5454DCDA69CE94200D612C5A268596441334",
+      "pdf_page_index": 9,
+      "pdf_page_number": 10,
+      "printed_page_label": null,
+      "expected_page_role": "negative_control",
+      "selection_rationale": "Tripping curve characteristic page (cold/hot start); negative control for curve/chart pages."
+    },
+    {
+      "selection_id": "SCH-P04",
+      "document_id": "schneider-easypact-ezc",
+      "manufacturer": "Schneider Electric",
+      "source_pdf_filename": "LVED212091EN-EZC-catalog-2024-09-24.pdf",
+      "source_pdf_sha256": "E16607C1526EEB78A70FEC680DC45227DC2827743BD5A6554B4DC0AF2C633D53",
+      "pdf_page_index": 3,
+      "pdf_page_number": 4,
+      "printed_page_label": "2",
+      "expected_page_role": "negative_control",
+      "selection_rationale": "Marketing overview ('Easy to Choose', 15 A to 630 A, up to 50 kA at 415 V); negative control for marketing summary pages."
+    },
+    {
+      "selection_id": "SCH-P56",
+      "document_id": "schneider-easypact-ezc",
+      "manufacturer": "Schneider Electric",
+      "source_pdf_filename": "LVED212091EN-EZC-catalog-2024-09-24.pdf",
+      "source_pdf_sha256": "E16607C1526EEB78A70FEC680DC45227DC2827743BD5A6554B4DC0AF2C633D53",
+      "pdf_page_index": 55,
+      "pdf_page_number": 56,
+      "printed_page_label": "B-14",
+      "expected_page_role": "installation_accessory_callout",
+      "selection_rationale": "Installation Guide diagram with terminal shields/interphase barriers and diagram callout (e.g., CDB500642)."
+    },
+    {
+      "selection_id": "SCH-P68",
+      "document_id": "schneider-easypact-ezc",
+      "manufacturer": "Schneider Electric",
+      "source_pdf_filename": "LVED212091EN-EZC-catalog-2024-09-24.pdf",
+      "source_pdf_sha256": "E16607C1526EEB78A70FEC680DC45227DC2827743BD5A6554B4DC0AF2C633D53",
+      "pdf_page_index": 67,
+      "pdf_page_number": 68,
+      "printed_page_label": "B-26",
+      "expected_page_role": "negative_control",
+      "selection_rationale": "Installation Guide Motor Protection coordination table (Motors P (kW), I (A), Type Rating); negative control for motor coordination reference tables."
+    },
+    {
+      "selection_id": "SCH-P72",
+      "document_id": "schneider-easypact-ezc",
+      "manufacturer": "Schneider Electric",
+      "source_pdf_filename": "LVED212091EN-EZC-catalog-2024-09-24.pdf",
+      "source_pdf_sha256": "E16607C1526EEB78A70FEC680DC45227DC2827743BD5A6554B4DC0AF2C633D53",
+      "pdf_page_index": 71,
+      "pdf_page_number": 72,
+      "printed_page_label": "C-2",
+      "expected_page_role": "positive_ordering_table",
+      "selection_rationale": "Catalogue Numbers ordering table for EasyPact EZC100N/EZC100H 1P/2P (18 kA / 25 kA / 50 kA @ 220/240 V) with SKU codes (e.g., EZC100N1015)."
+    },
+    {
+      "selection_id": "SCH-P73",
+      "document_id": "schneider-easypact-ezc",
+      "manufacturer": "Schneider Electric",
+      "source_pdf_filename": "LVED212091EN-EZC-catalog-2024-09-24.pdf",
+      "source_pdf_sha256": "E16607C1526EEB78A70FEC680DC45227DC2827743BD5A6554B4DC0AF2C633D53",
+      "pdf_page_index": 72,
+      "pdf_page_number": 73,
+      "printed_page_label": "C-3",
+      "expected_page_role": "positive_continuation_table",
+      "selection_rationale": "Continuation ordering table for EasyPact EZC100B / EZC100/125F 3P @ 400/415 V with slash-separated family banners."
+    },
+    {
+      "selection_id": "SCH-P74",
+      "document_id": "schneider-easypact-ezc",
+      "manufacturer": "Schneider Electric",
+      "source_pdf_filename": "LVED212091EN-EZC-catalog-2024-09-24.pdf",
+      "source_pdf_sha256": "E16607C1526EEB78A70FEC680DC45227DC2827743BD5A6554B4DC0AF2C633D53",
+      "pdf_page_index": 73,
+      "pdf_page_number": 74,
+      "printed_page_label": "C-4",
+      "expected_page_role": "positive_multivariant_table",
+      "selection_rationale": "Catalogue Numbers ordering table for EZC100N/H 4P circuit breakers (4P 3t) testing multi-variant family/attribute association."
+    },
+    {
+      "selection_id": "SCH-P82",
+      "document_id": "schneider-easypact-ezc",
+      "manufacturer": "Schneider Electric",
+      "source_pdf_filename": "LVED212091EN-EZC-catalog-2024-09-24.pdf",
+      "source_pdf_sha256": "E16607C1526EEB78A70FEC680DC45227DC2827743BD5A6554B4DC0AF2C633D53",
+      "pdf_page_index": 81,
+      "pdf_page_number": 82,
+      "printed_page_label": "C-12",
+      "expected_page_role": "positive_ordering_table",
+      "selection_rationale": "Catalogue Numbers ordering table for higher-frame EasyPact EZC400N / EZC400H 3P @ 400/415 V (e.g., EZC400H3320N)."
+    }
+  ]
+}

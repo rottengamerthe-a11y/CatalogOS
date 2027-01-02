@@ -1,0 +1,253 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CatalogOS Real-World Blind Annotation Schema v2.0.0",
+  "description": "Structured, provenance-preserving blind ground-truth annotation schema (v2.0.0). Separates page-level statuses from record-level entries and models attributes as an extensible array with raw/normalized/unit/condition separation. Conditional cross-field and cross-page invariants are enforced by validate_annotations_v2.mjs.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "dataset_version",
+    "annotator_id",
+    "pages",
+    "records"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "2.0.0"
+    },
+    "dataset_version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "annotator_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "pages": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "document_id",
+          "source_pdf_sha256",
+          "pdf_page_index",
+          "pdf_page_number",
+          "printed_page_label",
+          "page_status",
+          "page_notes",
+          "source_quote"
+        ],
+        "properties": {
+          "document_id": {
+            "type": "string",
+            "enum": ["legrand-dpx3-250tm", "schneider-easypact-ezc"]
+          },
+          "source_pdf_sha256": {
+            "type": "string",
+            "pattern": "^[A-F0-9]{64}$"
+          },
+          "pdf_page_index": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "pdf_page_number": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "printed_page_label": {
+            "type": ["string", "null"]
+          },
+          "page_status": {
+            "type": "string",
+            "enum": [
+              "HAS_PRODUCT_RECORDS",
+              "NO_PRODUCT_RECORD",
+              "AMBIGUOUS_PAGE_EXCLUDED",
+              "NOT_ANNOTATED"
+            ]
+          },
+          "page_notes": {
+            "type": ["string", "null"]
+          },
+          "source_quote": {
+            "type": ["string", "null"]
+          }
+        }
+      }
+    },
+    "records": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "annotation_id",
+          "annotator_id",
+          "document_id",
+          "source_pdf_filename",
+          "source_pdf_sha256",
+          "pdf_page_index",
+          "pdf_page_number",
+          "printed_page_label",
+          "table_or_section_id",
+          "row_or_locator",
+          "record_category",
+          "record_status",
+          "sku_raw",
+          "sku_normalized",
+          "sku_normalization_status",
+          "sku_normalization_reason",
+          "product_name",
+          "product_family",
+          "source_quote",
+          "attributes",
+          "notes"
+        ],
+        "properties": {
+          "annotation_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "annotator_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "document_id": {
+            "type": "string",
+            "enum": ["legrand-dpx3-250tm", "schneider-easypact-ezc"]
+          },
+          "source_pdf_filename": {
+            "type": "string",
+            "minLength": 1
+          },
+          "source_pdf_sha256": {
+            "type": "string",
+            "pattern": "^[A-F0-9]{64}$"
+          },
+          "pdf_page_index": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "pdf_page_number": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "printed_page_label": {
+            "type": ["string", "null"]
+          },
+          "table_or_section_id": {
+            "type": ["string", "null"]
+          },
+          "row_or_locator": {
+            "type": ["string", "null"]
+          },
+          "record_category": {
+            "type": "string",
+            "enum": [
+              "sellable_product",
+              "accessory",
+              "technical_reference",
+              "incidental_mention"
+            ]
+          },
+          "record_status": {
+            "type": "string",
+            "enum": [
+              "CONFIRMED",
+              "AMBIGUOUS_EXCLUDED",
+              "EXCLUDED_NON_PRODUCT",
+              "NOT_ANNOTATED"
+            ]
+          },
+          "sku_raw": {
+            "type": ["string", "null"]
+          },
+          "sku_normalized": {
+            "type": ["string", "null"]
+          },
+          "sku_normalization_status": {
+            "type": "string",
+            "enum": [
+              "UNCHANGED",
+              "NORMALIZED",
+              "UNRESOLVED",
+              "NOT_ATTEMPTED"
+            ]
+          },
+          "sku_normalization_reason": {
+            "type": ["string", "null"]
+          },
+          "product_name": {
+            "type": ["string", "null"]
+          },
+          "product_family": {
+            "type": ["string", "null"]
+          },
+          "source_quote": {
+            "type": ["string", "null"]
+          },
+          "notes": {
+            "type": ["string", "null"]
+          },
+          "attributes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "attribute_key",
+                "raw_value",
+                "normalized_value",
+                "normalization_reason",
+                "canonical_unit",
+                "operating_condition",
+                "source_quote",
+                "source_locator",
+                "annotation_status"
+              ],
+              "properties": {
+                "attribute_key": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "raw_value": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "normalized_value": {
+                  "type": ["string", "number", "boolean", "null"]
+                },
+                "normalization_reason": {
+                  "type": ["string", "null"]
+                },
+                "canonical_unit": {
+                  "type": ["string", "null"]
+                },
+                "operating_condition": {
+                  "type": ["string", "null"]
+                },
+                "source_quote": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "source_locator": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "annotation_status": {
+                  "type": "string",
+                  "enum": [
+                    "CONFIRMED",
+                    "AMBIGUOUS_EXCLUDED",
+                    "NOT_ANNOTATED"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

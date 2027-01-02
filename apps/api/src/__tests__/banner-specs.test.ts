@@ -40,7 +40,7 @@ function mkRow(rowIndex: number, tableId: string, cells: Array<[number, string]>
 }
 
 describe('Phase 2.93 — Bounded reusable banner specification extraction', () => {
-  it('extracts pre-data breaking_capacity and trip_unit (with 3t) and ignores absorbed trailing next-table banners', () => {
+  it('extracts pre-data breaking_capacity and clean trip_unit (without 3t suffix) and ignores absorbed trailing next-table banners', () => {
     const cols = new Map<number, ColumnClassification>([
       [0, mkCol(0, 'unknown', 'EasyPact EZC100B 3P 7.5 kA 400/415 V')],
       [1, mkCol(1, 'specification', 'Rating')],
@@ -65,7 +65,7 @@ describe('Phase 2.93 — Bounded reusable banner specification extraction', () =
     applyBannerSpecsToFields(specs, 2, cols, fields);
     expect(fields.get('breaking_capacity')?.value).toBe('7.5');
     expect(fields.get('breaking_capacity')?.locator).toEqual({ page: 73, sheet: 'P73-T0', row: 1 });
-    expect(fields.get('trip_unit')?.value).toBe('thermal magnetic (3t)');
+    expect(fields.get('trip_unit')?.value).toBe('thermal magnetic');
     expect(fields.get('trip_unit')?.locator).toEqual({ page: 73, sheet: 'P73-T0', row: 2 });
   });
 
@@ -96,11 +96,38 @@ describe('Phase 2.93 — Bounded reusable banner specification extraction', () =
     expect(mismatched.tripUnit).toBeNull();
   });
 
-  it('does not append trip token from ambiguous SKU header, rejects conflicts, and preserves row overrides', () => {
-    const ambCols = new Map<number, ColumnClassification>([
+  it('resolves pole-scoped dual-kA banners per SKU column, rejects unscoped conflicts, and preserves row overrides', () => {
+    const dualCols = new Map<number, ColumnClassification>([
+      [0, mkCol(0, 'specification', 'Rating')],
+      [1, mkCol(1, 'sku', '1P 1t')],
+      [2, mkCol(2, 'sku', '2P 2t')],
+    ]);
+    const dualRows: OrchestratorInputRow[] = [
+      mkRow(0, 'P72-T1', [[0, 'EasyPact EZC100H 1P 25 kA - 2P 50 kA 220/240 V']]),
+      mkRow(1, 'P72-T1', [[0, 'With thermal magnetic trip unit']]),
+      mkRow(2, 'P72-T1', [[0, 'Rating'], [1, '1P 1t'], [2, '2P 2t']]),
+      mkRow(3, 'P72-T1', [[0, '15 A'], [1, 'EZC100H1015'], [2, 'EZC100H2015']]),
+    ];
+    const dualSpecs = extractTableBannerSpecs(dualRows, dualCols, 72, 'P72-T1', null, ['EZC100H1015', 'EZC100H2015']);
+    expect(dualSpecs.breakingCapacity).toBeNull();
+    expect(dualSpecs.breakingCapacitiesByPole?.get('1P')?.value).toBe('25');
+    expect(dualSpecs.breakingCapacitiesByPole?.get('2P')?.value).toBe('50');
+
+    const fields1P = new Map<string, ExtractedField>();
+    applyBannerSpecsToFields(dualSpecs, 1, dualCols, fields1P);
+    expect(fields1P.get('breaking_capacity')?.value).toBe('25');
+    expect(fields1P.get('breaking_capacity')?.conditions).toEqual({ voltage: '220/240 V' });
+    expect(fields1P.get('trip_unit')?.value).toBe('thermal magnetic');
+
+    const fields2P = new Map<string, ExtractedField>();
+    applyBannerSpecsToFields(dualSpecs, 2, dualCols, fields2P);
+    expect(fields2P.get('breaking_capacity')?.value).toBe('50');
+    expect(fields2P.get('breaking_capacity')?.conditions).toEqual({ voltage: '220/240 V' });
+
+    const validAsymCols = new Map<number, ColumnClassification>([
       [0, mkCol(0, 'illustration', 'EasyPact EZC400N 4P 36 kA 400/415 V')],
       [1, mkCol(1, 'specification', 'Rating')],
-      [2, mkCol(2, 'ambiguous', '4P 3t', true)],
+      [2, mkCol(2, 'sku', '4P 3t')],
     ]);
     const rows: OrchestratorInputRow[] = [
       mkRow(0, 'P82-T2', [[0, 'EasyPact EZC400N 4P 36 kA 400/415 V']]),
@@ -108,7 +135,7 @@ describe('Phase 2.93 — Bounded reusable banner specification extraction', () =
       mkRow(2, 'P82-T2', [[1, 'Rating'], [2, '4P 3t']]),
       mkRow(3, 'P82-T2', [[1, '320 A'], [2, 'EZC400N4320N']]),
     ];
-    const specs = extractTableBannerSpecs(rows, ambCols, 82, 'P82-T2', null, ['EZC400N4320N']);
+    const specs = extractTableBannerSpecs(rows, validAsymCols, 82, 'P82-T2', null, ['EZC400N4320N']);
     const fields = new Map<string, ExtractedField>([
       [
         'breaking_capacity',
@@ -127,17 +154,17 @@ describe('Phase 2.93 — Bounded reusable banner specification extraction', () =
         },
       ],
     ]);
-    applyBannerSpecsToFields(specs, 2, ambCols, fields);
+    applyBannerSpecsToFields(specs, 2, validAsymCols, fields);
     expect(fields.get('breaking_capacity')?.value).toBe('50'); // Row override preserved
-    expect(fields.get('trip_unit')?.value).toBe('thermal magnetic'); // Ambiguous 4P 3t not appended
+    expect(fields.get('trip_unit')?.value).toBe('thermal magnetic'); // Clean trip_unit without (3t)
 
-    // Conflicting pre-data kA values fail closed
+    // Conflicting unscoped pre-data kA values fail closed
     const conflictRows: OrchestratorInputRow[] = [
       mkRow(0, 'P73-X', [[0, 'EasyPact EZC100B 3P 7.5 kA 400/415 V']]),
       mkRow(1, 'P73-X', [[0, 'EasyPact EZC100F 3P 10 kA 400/415 V']]),
       mkRow(2, 'P73-X', [[1, '15 A'], [2, 'EZC100B3015']]),
     ];
-    const conflictSpecs = extractTableBannerSpecs(conflictRows, ambCols, 73, 'P73-X', null, ['EZC100B3015']);
+    const conflictSpecs = extractTableBannerSpecs(conflictRows, validAsymCols, 73, 'P73-X', null, ['EZC100B3015']);
     expect(conflictSpecs.breakingCapacity).toBeNull();
   });
 });

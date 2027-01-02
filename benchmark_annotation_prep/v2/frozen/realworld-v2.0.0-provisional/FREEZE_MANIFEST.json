@@ -1,0 +1,154 @@
+{
+  "dataset_version": "realworld-v2.0.0-provisional",
+  "review_status": "PROVISIONAL_SINGLE_REVIEWER",
+  "adjudication_status": "UNADJUDICATED_SINGLE_REVIEWER",
+  "frozen_at_utc": "2027-01-02T12:45:44.318Z",
+  "base_commit": "721528a3081c2a282712c2b105e6f6e97f936c61",
+  "source_documents": [
+    {
+      "document_id": "legrand-dpx3-250tm",
+      "filename": "F01364EN06_DPX3_250TM.pdf",
+      "sha256": "AEA95F2C74C42E5FCACDFACA935D5454DCDA69CE94200D612C5A268596441334"
+    },
+    {
+      "document_id": "schneider-easypact-ezc",
+      "filename": "LVED212091EN-EZC-catalog-2024-09-24.pdf",
+      "sha256": "E16607C1526EEB78A70FEC680DC45227DC2827743BD5A6554B4DC0AF2C633D53"
+    }
+  ],
+  "artifact_hashes": {
+    "ground_truth_v2_provisional_json": "B7748D5BDD6526A44F1C9917B83DB9E493B1E529864AEFFA89499D770CB1D183",
+    "annotations_v2_working_json": "0D5366B1D514E0BDE41CE1E00EB04D0EC120E0115824937912356F1B489CACF7",
+    "annotations_v2_blank_json": "80B0834307900D371BF75381F0D840843320AF12A116436905E3D529641E6B29",
+    "selected_pages_manifest_json": "BC2E1FFBEC74A74735DDFD74133E010C8848D931D5E573D7EC8DEE098CE580FA",
+    "ANNOTATION_AUDIT_NOTE_md": "BC82FBEAB0404659EB632DC96D17D523156C0AE1BF790CB3AA0567C7F4990B70"
+  },
+  "summary_counts": {
+    "pages_total": 11,
+    "positive_pages": 7,
+    "negative_pages": 4,
+    "records_total": 205,
+    "sellable_product": 145,
+    "accessory": 60,
+    "unique_sku_raw": 205,
+    "attributes_total": 622,
+    "per_page_breakdown": [
+      {
+        "document_id": "legrand-dpx3-250tm",
+        "pdf_page_index": 0,
+        "pdf_page_number": 1,
+        "printed_page_label": null,
+        "page_status": "HAS_PRODUCT_RECORDS",
+        "record_count": 26,
+        "sellable_product_count": 26,
+        "accessory_count": 0
+      },
+      {
+        "document_id": "legrand-dpx3-250tm",
+        "pdf_page_index": 7,
+        "pdf_page_number": 8,
+        "printed_page_label": null,
+        "page_status": "HAS_PRODUCT_RECORDS",
+        "record_count": 43,
+        "sellable_product_count": 0,
+        "accessory_count": 43
+      },
+      {
+        "document_id": "legrand-dpx3-250tm",
+        "pdf_page_index": 8,
+        "pdf_page_number": 9,
+        "printed_page_label": null,
+        "page_status": "HAS_PRODUCT_RECORDS",
+        "record_count": 17,
+        "sellable_product_count": 0,
+        "accessory_count": 17
+      },
+      {
+        "document_id": "legrand-dpx3-250tm",
+        "pdf_page_index": 9,
+        "pdf_page_number": 10,
+        "printed_page_label": null,
+        "page_status": "NO_PRODUCT_RECORD",
+        "record_count": 0,
+        "sellable_product_count": 0,
+        "accessory_count": 0
+      },
+      {
+        "document_id": "schneider-easypact-ezc",
+        "pdf_page_index": 3,
+        "pdf_page_number": 4,
+        "printed_page_label": "2",
+        "page_status": "NO_PRODUCT_RECORD",
+        "record_count": 0,
+        "sellable_product_count": 0,
+        "accessory_count": 0
+      },
+      {
+        "document_id": "schneider-easypact-ezc",
+        "pdf_page_index": 55,
+        "pdf_page_number": 56,
+        "printed_page_label": "B-14",
+        "page_status": "NO_PRODUCT_RECORD",
+        "record_count": 0,
+        "sellable_product_count": 0,
+        "accessory_count": 0
+      },
+      {
+        "document_id": "schneider-easypact-ezc",
+        "pdf_page_index": 67,
+        "pdf_page_number": 68,
+        "printed_page_label": "B-26",
+        "page_status": "NO_PRODUCT_RECORD",
+        "record_count": 0,
+        "sellable_product_count": 0,
+        "accessory_count": 0
+      },
+      {
+        "document_id": "schneider-easypact-ezc",
+        "pdf_page_index": 71,
+        "pdf_page_number": 72,
+        "printed_page_label": "C-2",
+        "page_status": "HAS_PRODUCT_RECORDS",
+        "record_count": 37,
+        "sellable_product_count": 37,
+        "accessory_count": 0
+      },
+      {
+        "document_id": "schneider-easypact-ezc",
+        "pdf_page_index": 72,
+        "pdf_page_number": 73,
+        "printed_page_label": "C-3",
+        "page_status": "HAS_PRODUCT_RECORDS",
+        "record_count": 49,
+        "sellable_product_count": 49,
+        "accessory_count": 0
+      },
+      {
+        "document_id": "schneider-easypact-ezc",
+        "pdf_page_index": 73,
+        "pdf_page_number": 74,
+        "printed_page_label": "C-4",
+        "page_status": "HAS_PRODUCT_RECORDS",
+        "record_count": 22,
+        "sellable_product_count": 22,
+        "accessory_count": 0
+      },
+      {
+        "document_id": "schneider-easypact-ezc",
+        "pdf_page_index": 81,
+        "pdf_page_number": 82,
+        "printed_page_label": "C-12",
+        "page_status": "HAS_PRODUCT_RECORDS",
+        "record_count": 11,
+        "sellable_product_count": 11,
+        "accessory_count": 0
+      }
+    ]
+  },
+  "known_limitations": [
+    "Single-reviewer provisional labels without independent Annotator B adjudication (PROVISIONAL_SINGLE_REVIEWER).",
+    "Limited to 2 manufacturers only (4 Legrand pages and 7 Schneider Electric pages; 11 pages total).",
+    "Two Phase 3.68 manifest role misclassifications documented in ANNOTATION_AUDIT_NOTE.md (LEG-P01 and LEG-P09).",
+    "Must not be treated as a held-out generalization test if extraction heuristics are tuned against these pages."
+  ]
+}

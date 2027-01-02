@@ -461,19 +461,30 @@ describe('Phase 2.3.1: Header & Column Semantic Classifier', () => {
     expect(result.columns[1]!.warnings.some((w) => /neutral pole '\+N'/i.test(w))).toBe(true);
   });
 
-  // 21. Asymmetric trip unit: 4P 3t
-  it('21. marks asymmetric 4P 3t configurations as ambiguous rather than assuming symmetric trip units', () => {
-    const table = mockTable({
+  // 21. Asymmetric trip unit: 4P 3t valid IEC vs 3P 4t impossible
+  it('21. classifies valid IEC asymmetric 4P 3t as sku and rejects impossible 3P 4t as ambiguous', () => {
+    const validTable = mockTable({
       headerRows: [['Rating', '4P 3t']],
       dataRows: [
         ['15 A', 'EZC100N4015-3T'],
       ],
     });
 
-    const result = classifyTableColumns(table);
-    expect(result.columns[1]!.role).toBe('ambiguous');
-    expect(result.columns[1]!.isAmbiguous).toBe(true);
-    expect(result.columns[1]!.warnings.some((w) => /Asymmetric variant configuration/i.test(w))).toBe(true);
+    const validResult = classifyTableColumns(validTable);
+    expect(validResult.columns[1]!.role).toBe('sku');
+    expect(validResult.columns[1]!.isAmbiguous).toBe(false);
+
+    const impossibleTable = mockTable({
+      headerRows: [['Rating', '3P 4t']],
+      dataRows: [
+        ['15 A', 'ABC1003015'],
+      ],
+    });
+
+    const impossibleResult = classifyTableColumns(impossibleTable);
+    expect(impossibleResult.columns[1]!.role).toBe('ambiguous');
+    expect(impossibleResult.columns[1]!.isAmbiguous).toBe(true);
+    expect(impossibleResult.columns[1]!.warnings.some((w) => /is invalid and cannot be safely represented/i.test(w))).toBe(true);
   });
 
   // 22. Bare Rating with kA data cells: must NOT map to current

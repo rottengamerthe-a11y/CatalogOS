@@ -12,6 +12,7 @@ import {
   type BreakingCapacityGroupEvidence,
 } from './pdf-entity-matrix.js';
 import { isStrongPartNumberToken, type ColumnClassification } from './pdf-table-classifier.js';
+import { extractInlineRefMatchesFromRow } from './inline-ref-accessories.js';
 import type { TableRowType } from './pdf-table-sections.js';
 import type { TableColumnBoundary } from './pdf-tables-geometry.js';
 
@@ -947,7 +948,38 @@ export function orchestrateEntityAssembly(
         const recovered = !isStructural && (candidateCols.size > 0 || (isMultiSkuSection && isProductAnchorRow(row)))
           ? extractPassthroughRowSkus(row, candidateCols, verifiedPassthroughCols, isMultiSkuSection && isProductAnchorRow(row))
           : [];
-        if (isProductAnchorRow(row) || recovered.length > 0) {
+        const inlineRefRecovered =
+          recovered.length === 0 && passthroughSkuCols.size === 0 && !isMultiSkuSection
+            ? extractInlineRefMatchesFromRow(row)
+            : [];
+        if (inlineRefRecovered.length > 0) {
+          for (const item of inlineRefRecovered) {
+            entitySeq++;
+            acceptedEntities.push({
+              entityId: `${input.tableId}-ENT${entitySeq}`,
+              attribution: 'ORCHESTRATOR',
+              anchorRowId: row.rowId,
+              explicitSku: item.sku,
+              skuColumnIndex: item.columnIndex,
+              skuCellId: item.cellId,
+              continuationRowIds: [],
+              familyAnchorId: null,
+              rawAnchorCells: row.cells,
+              provenance: prov,
+            });
+          }
+          rowOutcomes.push({
+            rowId: row.rowId,
+            disposition: 'ACCEPTED_ENTITY_ANCHOR',
+            attribution: 'ORCHESTRATOR',
+            parentAnchorOrFamilyId: null,
+            explicitSkus: inlineRefRecovered.map((r) => r.sku),
+            participatingRowIds: [row.rowId],
+            reasonCode: 'PASSTHROUGH_INLINE_REF_SKU',
+            rawCells: row.cells,
+            provenance: prov,
+          });
+        } else if (isProductAnchorRow(row) || recovered.length > 0) {
           if (recovered.length > 0) {
             for (const item of recovered) {
               entitySeq++;
