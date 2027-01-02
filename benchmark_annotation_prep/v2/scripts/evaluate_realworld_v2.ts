@@ -172,16 +172,30 @@ async function main() {
   const gtPath = path.join(v2Root, 'frozen', 'realworld-v2.0.0-provisional', 'ground_truth_v2_provisional.json');
   const gt: GtDataset = JSON.parse(fs.readFileSync(gtPath, 'utf8'));
 
+  const readArg = (flag: string): string | null => {
+    const idx = process.argv.indexOf(flag);
+    return idx >= 0 && process.argv[idx + 1] ? process.argv[idx + 1]! : null;
+  };
+  const legrandPdfPath =
+    readArg('--legrand-pdf') ||
+    process.env.LEGRAND_PDF_PATH ||
+    path.join(repoRoot, 'apps', 'api', 'src', '__tests__', 'fixtures', 'F01364EN06_DPX3_250TM.pdf');
+  const schneiderPdfPath = readArg('--schneider-pdf') || process.env.SCHNEIDER_PDF_PATH || '';
+  if (!schneiderPdfPath || !fs.existsSync(schneiderPdfPath)) {
+    throw new Error(
+      `Schneider PDF path not provided or does not exist (${schneiderPdfPath || 'unset'}). ` +
+      'Pass --schneider-pdf <path> or set SCHNEIDER_PDF_PATH.',
+    );
+  }
+
   const pdfSources: Record<string, { path: string; expectedSha: string; fileName: string }> = {
     'legrand-dpx3-250tm': {
-      path: path.join(repoRoot, 'apps', 'api', 'src', '__tests__', 'fixtures', 'F01364EN06_DPX3_250TM.pdf'),
+      path: legrandPdfPath,
       expectedSha: 'AEA95F2C74C42E5FCACDFACA935D5454DCDA69CE94200D612C5A268596441334',
       fileName: 'F01364EN06_DPX3_250TM.pdf',
     },
     'schneider-easypact-ezc': {
-      path:
-        process.env.SCHNEIDER_PDF_PATH ||
-        'D:/CatalogOS/apps/api/.var/storage/repro/1a269f19-e723-45d6-88c7-2fa4ab9ab488/790f0bc0-0daf-4860-8f56-624c7672483b/LVED212091EN-EZC-catalog-2024-09-24.pdf',
+      path: schneiderPdfPath,
       expectedSha: 'E16607C1526EEB78A70FEC680DC45227DC2827743BD5A6554B4DC0AF2C633D53',
       fileName: 'LVED212091EN-EZC-catalog-2024-09-24.pdf',
     },
